@@ -1,0 +1,10 @@
+bin/
+obj/
+packages/
+nuget.exe
+*.user
+*.suo
+*.cache
+*.pdb
+.DS_Store
+Thumbs.db

@@ -1,0 +1,228 @@
+.playnite-decky {
+  --base: #1a1a1a;
+  --base-alt: #222;
+  --highlight: #1a9fff;
+  --text: #fff;
+  --text-secondary: #aaa;
+  --success: #4caf50;
+  --warning: #ff9800;
+  --error: #ff8f87;
+  background: var(--base);
+  color: var(--text);
+}
+
+.playnite-decky * {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+.playnite-decky .app {
+  padding: 16px;
+}
+
+.playnite-decky .header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.playnite-decky .header h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.playnite-decky .card {
+  background: var(--base-alt);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+
+.playnite-decky .btn {
+  background: var(--highlight);
+  color: white;
+  border: none;
+  border-radius: 4px;
+  padding: 8px 16px;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.playnite-decky .btn:hover {
+  opacity: 0.9;
+}
+
+.playnite-decky .btn-secondary {
+  background: #444;
+}
+
+.playnite-decky .input {
+  background: #333;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: white;
+  padding: 8px 12px;
+  font-size: 14px;
+  width: 100%;
+}
+
+.playnite-decky .input:focus {
+  outline: none;
+  border-color: var(--highlight);
+}
+
+.playnite-decky .library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.playnite-decky .game-card {
+  background: var(--base-alt);
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: transform 0.2s;
+  border: 1px solid #444;
+  color: inherit;
+  text-align: left;
+}
+
+.playnite-decky .game-card:hover {
+  transform: translateY(-2px);
+}
+
+.playnite-decky .game-card .info {
+  display: block;
+  padding: 8px;
+}
+
+.playnite-decky .game-card .title {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playnite-decky .game-card .meta {
+  display: block;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+
+.playnite-decky .status-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.playnite-decky .status-installed {
+  background: var(--success);
+  color: white;
+}
+
+.playnite-decky .status-running {
+  background: var(--warning);
+  color: black;
+}
+
+.playnite-decky .status-none {
+  background: #444;
+  color: white;
+}
+
+.playnite-decky .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #333;
+  border-radius: 16px;
+  padding: 4px 10px;
+  font-size: 12px;
+  margin: 4px;
+}
+
+.playnite-decky .chip button {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.playnite-decky .filter-panel {
+  background: var(--base-alt);
+  border-radius: 8px;
+  padding: 16px;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+.playnite-decky .filter-group {
+  margin-bottom: 12px;
+}
+
+.playnite-decky .filter-group label {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.playnite-decky .filter-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.playnite-decky .preset-select {
+  background: #333;
+  border: 1px solid #444;
+  border-radius: 4px;
+  color: white;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.playnite-decky .empty {
+  text-align: center;
+  padding: 40px;
+  color: var(--text-secondary);
+}
+
+.playnite-decky fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+.playnite-decky button:focus-visible,
+.playnite-decky input:focus-visible,
+.playnite-decky select:focus-visible {
+  outline: 2px solid var(--highlight);
+  outline-offset: 2px;
+}
+
+.playnite-decky .game-description {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.playnite-decky .game-metadata {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin-top: 12px;
+}
+
+.playnite-decky .game-metadata dt {
+  color: var(--text-secondary);
+}
