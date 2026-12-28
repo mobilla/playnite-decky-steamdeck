@@ -4,6 +4,7 @@ using System;
 using Playnite.SDK;
 using Playnite.SDK.Controls;
 using PlayniteDeckyExtension;
+using PlayniteDeckyExtension.Services;
 
 namespace PlayniteDeckyExtension.Views
 {
@@ -18,6 +19,11 @@ namespace PlayniteDeckyExtension.Views
         private void InitializeComponent()
         {
             var root = new StackPanel { Margin = new Thickness(10) };
+
+            root.Children.Add(new TextBlock { Text = "This PC (enter one of these on the Steam Deck)", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+            var addresses = HostInfo.Addresses();
+            root.Children.Add(InfoRow("Name:", HostInfo.Name));
+            root.Children.Add(InfoRow("IP address:", addresses.Length > 0 ? string.Join(", ", addresses) : "No network connection"));
 
             root.Children.Add(new TextBlock { Text = "API Server", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
 
@@ -72,6 +78,15 @@ namespace PlayniteDeckyExtension.Views
             root.Children.Add(regenBtn);
 
             Content = root;
+        }
+
+        // Read-only text boxes, so the values can be selected and copied.
+        private static StackPanel InfoRow(string label, string value)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
+            row.Children.Add(new TextBlock { Text = label, Width = 80, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBox { Text = value, MinWidth = 200, IsReadOnly = true });
+            return row;
         }
     }
 }

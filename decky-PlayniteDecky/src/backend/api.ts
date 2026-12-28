@@ -77,6 +77,25 @@ export const connectProfile = callable<
   [name: string, host: string, port: number, token: string, useSsl: boolean],
   Profile
 >("connect_profile");
+export interface Pairing {
+  state: "none" | "pending" | "approved" | "denied" | "expired";
+  code?: string;
+  host?: string;
+  profile?: Profile;
+}
+
+export interface FoundHost {
+  name: string;
+  host: string;
+  port: number;
+  use_ssl: boolean;
+}
+
+export const findHosts = callable<[], FoundHost[]>("find_hosts");
+export const startPairing = callable<[host: string, port: number, useSsl: boolean], Pairing>("start_pairing");
+export const getPairing = callable<[], Pairing>("get_pairing");
+export const checkPairing = callable<[], Pairing>("check_pairing");
+export const cancelPairing = callable<[], Pairing>("cancel_pairing");
 export const connectSavedProfile = callable<[profileId: string], Profile>("connect_saved_profile");
 export const getProfiles = callable<[], Profile[]>("get_profiles");
 export const fetchLibrary = callable<[params: LibraryQuery], LibraryPage>("fetch_library");

@@ -15,6 +15,21 @@ class Plugin:
     async def connect_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool) -> Dict[str, Any]:
         return await self.backend.connect_profile(name, host, port, token, use_ssl)
 
+    async def find_hosts(self) -> List[Dict[str, Any]]:
+        return await self.backend.find_hosts()
+
+    async def start_pairing(self, host: str, port: int, use_ssl: bool) -> Dict[str, Any]:
+        return await self.backend.start_pairing(host, port, use_ssl)
+
+    async def get_pairing(self) -> Dict[str, Any]:
+        return self.backend.get_pairing()
+
+    async def check_pairing(self) -> Dict[str, Any]:
+        return await self.backend.check_pairing()
+
+    async def cancel_pairing(self) -> Dict[str, Any]:
+        return await self.backend.cancel_pairing()
+
     async def connect_saved_profile(self, profile_id: str) -> Dict[str, Any]:
         return await self.backend.connect_saved_profile(profile_id)
 

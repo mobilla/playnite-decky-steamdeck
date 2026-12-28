@@ -1,0 +1,14 @@
+.playnite-decky .error {
+  color: #ff8f87;
+}
+
+.playnite-decky .pairing-code {
+  font-size: 48px;
+  font-weight: 700;
+  letter-spacing: 8px;
+  text-align: center;
+}
+
+.playnite-decky .game-description {
+  overflow-wrap: anywhere;
+}

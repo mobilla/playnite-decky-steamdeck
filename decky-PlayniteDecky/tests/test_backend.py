@@ -17,7 +17,7 @@ sys.modules["aiohttp"] = MagicMock(ClientError=ClientError, ContentTypeError=Con
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from backend.src.main import Profile, PlayniteBackend
+from backend.src.main import Profile, PlayniteBackend, _parse_discovery_reply
 
 
 class TestProfile(unittest.TestCase):
@@ -30,6 +30,22 @@ class TestProfile(unittest.TestCase):
     def test_https_url(self):
         p = Profile("1", "Test", "host.local", 443, "token456", True)
         self.assertEqual(p.base_url, "https://host.local:443/api/v1")
+
+
+class TestDiscovery(unittest.TestCase):
+    reply = b'{"service":"playnite-decky","name":"GAMING-PC","port":19821,"useSsl":false}'
+
+    def test_accepts_a_reply_from_the_local_network(self):
+        self.assertEqual(
+            _parse_discovery_reply(self.reply, "192.168.1.20"),
+            {"name": "GAMING-PC", "host": "192.168.1.20", "port": 19821, "use_ssl": False},
+        )
+
+    def test_ignores_public_senders_and_malformed_replies(self):
+        self.assertIsNone(_parse_discovery_reply(self.reply, "8.8.8.8"))
+        for data in (b"nonsense", b"[]", b'{"service":"other","name":"x","port":1,"useSsl":false}',
+                     b'{"service":"playnite-decky","name":"x","port":"1","useSsl":false}'):
+            self.assertIsNone(_parse_discovery_reply(data, "192.168.1.20"), data)
 
 
 class TestPlayniteBackend(unittest.TestCase):
@@ -117,6 +133,31 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args, ("GET", "http://saved:19821/api/v1/games"))
         self.assertEqual(kwargs["params"], {"page": "2", "pageSize": "100", "q": "Portal & co", "presetId": "old"})
         self.assertFalse(kwargs["allow_redirects"])
+
+    async def test_pairing_saves_token_only_after_approval(self):
+        self.response.json.return_value = {"requestId": "abc", "code": "0421", "hostName": "GAMING-PC"}
+        started = await self.backend.start_pairing("PC", 19821, False)
+        self.assertEqual(started, {"state": "pending", "code": "0421", "host": "pc"})
+
+        self.response.json.return_value = {"state": "pending", "token": None}
+        self.assertEqual((await self.backend.check_pairing())["state"], "pending")
+        self.assertEqual(self.backend.get_profiles(), [])
+
+        self.response.json.return_value = {"state": "approved", "token": "secret"}
+        result = await self.backend.check_pairing()
+        self.assertEqual(result["state"], "approved")
+        self.assertNotIn("token", result["profile"])
+        self.assertEqual((result["profile"]["name"], result["profile"]["host"]), ("GAMING-PC", "pc"))
+        self.assertEqual(PlayniteBackend(self.backend.runtime_dir).get_active_profile().token, "secret")
+        self.assertEqual((await self.backend.check_pairing())["state"], "none")
+
+    async def test_denied_pairing_saves_nothing(self):
+        self.response.json.return_value = {"requestId": "abc", "code": "0421"}
+        await self.backend.start_pairing("pc", 19821, False)
+        self.response.json.return_value = {"state": "denied", "token": None}
+        self.assertEqual((await self.backend.check_pairing())["state"], "denied")
+        self.assertEqual(self.backend.get_profiles(), [])
+        self.assertEqual(self.backend.get_pairing(), {"state": "none"})
 
 
 if __name__ == "__main__":

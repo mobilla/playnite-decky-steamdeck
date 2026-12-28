@@ -6,7 +6,7 @@ export default deckyPlugin({
     {
       name: "inline-styles",
       async load(id) {
-        if (!id.endsWith("/src/styles.css")) return null;
+        if (!id.replaceAll("\\", "/").endsWith("/src/styles.css")) return null;
         return `export default ${JSON.stringify(await readFile(id, "utf8"))};`;
       },
     },

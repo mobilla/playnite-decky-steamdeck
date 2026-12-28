@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import ConnectionScreen from "./ConnectionScreen";
 import LibraryGrid from "./LibraryGrid";
+import { PanelSection } from "@decky/ui";
+import { errorMessage } from "./errorMessage";
 import { connectSavedProfile, getProfiles, Profile } from "../backend/api";
 
 export default function App() {
@@ -21,7 +23,7 @@ export default function App() {
         const connected = await connectSavedProfile(active.id);
         if (current) setProfile(connected);
       } catch (error) {
-        if (current) setError(error instanceof Error ? error.message : String(error));
+        if (current) setError(errorMessage(error));
       } finally {
         if (current) setLoading(false);
       }
@@ -30,7 +32,7 @@ export default function App() {
     return () => { current = false; };
   }, []);
 
-  if (loading) return <p className="app" role="status">Checking saved connection…</p>;
+  if (loading) return <PanelSection title="Checking saved connection…" spinner />;
 
   if (!profile) {
     return (

@@ -1,6 +1,9 @@
+import asyncio
 import json
 import logging
-from ipaddress import IPv6Address
+import socket
+import time
+from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Optional, Dict, Any, List
@@ -9,6 +12,46 @@ from uuid import uuid4
 import aiohttp
 
 logger = logging.getLogger("playnite_decky.backend")
+
+# Matches DiscoveryResponder in the Playnite extension.
+DISCOVERY_PORT = 19821
+DISCOVERY_PROBE = b"playnite-decky:discover:1"
+
+
+def discover_hosts(timeout: float = 1.5, target: str = "255.255.255.255") -> List[Dict[str, Any]]:
+    """Broadcasts on the local network and collects the PCs that answer. Routers do not forward it."""
+    hosts: Dict[str, Dict[str, Any]] = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        # Sent twice because a single broadcast is easily lost on Wi-Fi.
+        for _ in range(2):
+            sock.sendto(DISCOVERY_PROBE, (target, DISCOVERY_PORT))
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            sock.settimeout(remaining)
+            try:
+                data, (address, _) = sock.recvfrom(1024)
+            except TimeoutError:
+                break
+            host = _parse_discovery_reply(data, address)
+            if host:
+                hosts[address] = host
+    return sorted(hosts.values(), key=lambda host: host["name"].lower())
+
+
+def _parse_discovery_reply(data: bytes, address: str) -> Optional[Dict[str, Any]]:
+    if not ip_address(address).is_private:
+        return None
+    try:
+        reply = json.loads(data.decode("utf-8"))
+        name, port, use_ssl = reply["name"], reply["port"], reply["useSsl"]
+        if reply["service"] != "playnite-decky":
+            return None
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(name, str) or type(port) is not int or not 1 <= port <= 65535 or type(use_ssl) is not bool:
+        return None
+    return {"name": name[:40] or address, "host": address, "port": port, "use_ssl": use_ssl}
 
 
 class Profile:
@@ -40,6 +83,9 @@ class PlayniteBackend:
         self.profiles_file = self.runtime_dir / "profiles.json"
         self.profiles: Dict[str, Profile] = {}
         self.active_profile_id: Optional[str] = None
+        # Held here so pairing survives the Decky panel being closed and reopened.
+        self.pairing: Optional[Dict[str, Any]] = None
+        self._pairing_lock = asyncio.Lock()
         self._load_profiles()
 
     def _load_profiles(self):
@@ -108,19 +154,77 @@ class PlayniteBackend:
             self._save_profiles(self.profiles, profile_id)
 
     async def connect_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool) -> Dict[str, Any]:
-        host = host.strip().lower()
         token = token.strip()
-        if not host or not token:
-            raise ValueError("Host and token are required")
+        if not token:
+            raise ValueError("Token is required")
+        profile = self._new_profile(name, host, port, token, use_ssl)
+        await self._check_status(profile)
+        return self._remember(profile)
+
+    def _new_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool) -> Profile:
+        host = host.strip().lower()
+        if not host:
+            raise ValueError("Host is required")
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Port must be between 1 and 65535")
-        profile = Profile(str(uuid4()), name.strip() or host, host, port, token, use_ssl)
-        await self._check_status(profile)
+        return Profile(str(uuid4()), name.strip() or host, host, port, token, use_ssl)
+
+    def _remember(self, profile: Profile) -> Dict[str, Any]:
+        """Saves a profile as active, replacing any earlier one for the same address."""
         existing = next((p for p in self.profiles.values() if p.base_url == profile.base_url), None)
         if existing:
             profile.id = existing.id
         self._save_profiles({**self.profiles, profile.id: profile}, profile.id)
         return self._profile_info(profile)
+
+    async def find_hosts(self) -> List[Dict[str, Any]]:
+        try:
+            return await asyncio.to_thread(discover_hosts)
+        except OSError as error:
+            raise RuntimeError(f"Could not search the network. {error}") from error
+
+    async def start_pairing(self, host: str, port: int, use_ssl: bool) -> Dict[str, Any]:
+        await self.cancel_pairing()
+        profile = self._new_profile("", host, port, "", use_ssl)
+        try:
+            reply = await self._request(profile, "POST", "/pair/request", json={"deviceName": socket.gethostname()})
+        except RuntimeError as error:
+            if str(error) == "Check the bearer token":
+                raise RuntimeError("Update the Playnite extension on your PC, then restart Playnite") from error
+            raise
+        profile.name = reply.get("hostName") or profile.host
+        self.pairing = {"profile": profile, "request_id": reply["requestId"], "code": reply["code"]}
+        return self.get_pairing()
+
+    def get_pairing(self) -> Dict[str, Any]:
+        if not self.pairing:
+            return {"state": "none"}
+        return {"state": "pending", "code": self.pairing["code"], "host": self.pairing["profile"].host}
+
+    async def check_pairing(self) -> Dict[str, Any]:
+        async with self._pairing_lock:
+            pairing = self.pairing
+            if not pairing:
+                return {"state": "none"}
+            profile = pairing["profile"]
+            reply = await self._request(profile, "GET", "/pair/status", params={"requestId": pairing["request_id"]})
+            if reply["state"] == "pending" or pairing is not self.pairing:
+                return self.get_pairing()
+            self.pairing = None
+            if reply["state"] != "approved":
+                return {"state": reply["state"]}
+            # The PC hands the token out once, so save it before doing anything else.
+            profile.token = reply["token"]
+            return {"state": "approved", "profile": self._remember(profile)}
+
+    async def cancel_pairing(self) -> Dict[str, Any]:
+        pairing, self.pairing = self.pairing, None
+        if pairing:
+            try:
+                await self._request(pairing["profile"], "POST", "/pair/cancel", json={"requestId": pairing["request_id"]})
+            except RuntimeError as error:
+                logger.warning(f"Could not cancel pairing on the PC: {error}")
+        return {"state": "none"}
 
     async def connect_saved_profile(self, profile_id: str) -> Dict[str, Any]:
         profile = self.profiles.get(profile_id)

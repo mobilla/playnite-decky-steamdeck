@@ -1,6 +1,7 @@
 using Playnite.SDK;
 using Playnite.SDK.Models;
 using PlayniteDeckyExtension.Models;
+using PlayniteDeckyExtension.Views;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -22,7 +23,9 @@ namespace PlayniteDeckyExtension.Services
         {
             ContractResolver = new CamelCasePropertyNamesContractResolver()
         };
+        private readonly PairingManager _pairing = new PairingManager();
         private HttpListener? _listener;
+        private DiscoveryResponder? _discovery;
 
         public bool IsRunning => _listener != null && _listener.IsListening;
 
@@ -50,10 +53,31 @@ namespace PlayniteDeckyExtension.Services
             }
             _listener = listener;
             _ = Task.Run(() => ListenLoop(listener));
+            StartDiscovery();
+        }
+
+        // Discovery is a convenience, so the API keeps running without it.
+        private void StartDiscovery()
+        {
+            var discovery = new DiscoveryResponder(_settings);
+            try
+            {
+                discovery.Start();
+                _discovery = discovery;
+            }
+            catch (Exception ex)
+            {
+                _playniteApi.Notifications.Add(new NotificationMessage(
+                    "PlayniteDeckyDiscovery",
+                    $"The Steam Deck cannot find this PC automatically (UDP port {DiscoveryResponder.Port}): {ex.Message}",
+                    NotificationType.Error));
+            }
         }
 
         public void Stop()
         {
+            _discovery?.Dispose();
+            _discovery = null;
             _listener?.Close();
             _listener = null;
         }
@@ -91,18 +115,11 @@ namespace PlayniteDeckyExtension.Services
             var response = context.Response;
             try
             {
-                response.AddHeader("Access-Control-Allow-Origin", "*");
-
-                if (request.HttpMethod == "OPTIONS")
-                {
-                    response.AddHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-                    response.AddHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
-                    response.StatusCode = (int)HttpStatusCode.OK;
-                    return;
-                }
-
                 response.ContentType = "application/json";
-                if (!IsAuthorized(request))
+                var path = request.Url?.AbsolutePath ?? "/";
+                // Pairing is how a client gets the token. Browsers send Origin, the Decky backend does not.
+                var isPairing = path.StartsWith("/api/v1/pair/") && request.Headers["Origin"] == null;
+                if (!isPairing && !IsAuthorized(request))
                 {
                     response.StatusCode = (int)HttpStatusCode.Unauthorized;
                     response.AddHeader("WWW-Authenticate", "Bearer");
@@ -110,7 +127,6 @@ namespace PlayniteDeckyExtension.Services
                     return;
                 }
 
-                var path = request.Url?.AbsolutePath ?? "/";
                 var responseContent = string.Empty;
 
                 try
@@ -177,6 +193,23 @@ namespace PlayniteDeckyExtension.Services
 
         private async Task<string> RouteRequest(HttpListenerRequest request, string path)
         {
+            if (path == "/api/v1/pair/request" && request.HttpMethod == "POST")
+            {
+                return await HandlePairRequest(request);
+            }
+
+            if (path == "/api/v1/pair/status" && request.HttpMethod == "GET")
+            {
+                return HandlePairStatus(request);
+            }
+
+            if (path == "/api/v1/pair/cancel" && request.HttpMethod == "POST")
+            {
+                var body = await ReadBody(request);
+                _pairing.Cancel(body.GetValue("requestId")?.ToString() ?? string.Empty);
+                return Serialize(new { });
+            }
+
             if (path == "/api/v1/status" && request.HttpMethod == "GET")
             {
                 return await HandleStatus(request);
@@ -239,6 +272,31 @@ namespace PlayniteDeckyExtension.Services
             }
 
             throw new KeyNotFoundException($"Endpoint {request.HttpMethod} {path} not found");
+        }
+
+        private async Task<string> HandlePairRequest(HttpListenerRequest request)
+        {
+            var body = await ReadBody(request);
+            var deviceName = new string((body.GetValue("deviceName")?.ToString() ?? string.Empty)
+                .Where(c => !char.IsControl(c)).Take(40).ToArray()).Trim();
+
+            var session = _pairing.TryStart(deviceName.Length == 0 ? "Unknown device" : deviceName)
+                ?? throw new ArgumentException("Another pairing is waiting. Answer the prompt on your PC first.");
+
+            _ = _playniteApi.MainView.UIDispatcher.BeginInvoke(new Action(() =>
+                PairingPrompt.Show(_playniteApi, session, approved => _pairing.Answer(session, approved))));
+
+            return Serialize(new { requestId = session.RequestId, code = session.Code, hostName = HostInfo.Name });
+        }
+
+        private string HandlePairStatus(HttpListenerRequest request)
+        {
+            var state = _pairing.Collect(request.QueryString["requestId"] ?? string.Empty);
+            return Serialize(new
+            {
+                state = state.ToString().ToLowerInvariant(),
+                token = state == PairingState.Approved ? _settings.BearerToken : null
+            });
         }
 
         private async Task<string> HandleStatus(HttpListenerRequest request)
