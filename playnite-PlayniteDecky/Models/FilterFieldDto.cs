@@ -9,11 +9,7 @@ namespace PlayniteDeckyExtension.Models
         public string Type { get; set; } = string.Empty;
         public string[] Operators { get; set; } = Array.Empty<string>();
         public string[]? Values { get; set; }
-    }
-
-    public class FilterOperator
-    {
-        public string Id { get; set; } = string.Empty;
-        public string Label { get; set; } = string.Empty;
+        /// <summary>For each value, how many games that are not hidden have it.</summary>
+        public int[]? Counts { get; set; }
     }
 }

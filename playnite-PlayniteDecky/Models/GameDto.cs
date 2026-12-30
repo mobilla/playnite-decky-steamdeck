@@ -13,16 +13,19 @@ namespace PlayniteDeckyExtension.Models
         public string[] Publishers { get; set; } = Array.Empty<string>();
         public string? ReleaseDate { get; set; }
         public string? Description { get; set; }
-        public string? CoverUrl { get; set; }
+        public string? CoverId { get; set; }
+        public string? BackgroundId { get; set; }
         public string InstallStatus { get; set; } = "None";
+        /// <summary>Only for a single game that is running. Needed to quit it.</summary>
+        public string? RunId { get; set; }
         public string? InstallDirectory { get; set; }
-        public LauncherDto[] Launchers { get; set; } = Array.Empty<LauncherDto>();
         public string? StoreUrl { get; set; }
         public string? GameId { get; set; }
         public long? SizeOnDisk { get; set; }
         public string[] Tags { get; set; } = Array.Empty<string>();
         public string[] Categories { get; set; } = Array.Empty<string>();
         public bool Favorite { get; set; }
+        public bool Hidden { get; set; }
         public string? CompletionStatus { get; set; }
         public long Playtime { get; set; }
         public string? LastPlayed { get; set; }
@@ -33,14 +36,5 @@ namespace PlayniteDeckyExtension.Models
         public int? ReleaseYear { get; set; }
         public string Source { get; set; } = string.Empty;
         public bool IsCustom { get; set; }
-    }
-
-    public class LauncherDto
-    {
-        public string Name { get; set; } = string.Empty;
-        public string Executable { get; set; } = string.Empty;
-        public string Arguments { get; set; } = string.Empty;
-        public string WorkingDir { get; set; } = string.Empty;
-        public string Type { get; set; } = string.Empty;
     }
 }

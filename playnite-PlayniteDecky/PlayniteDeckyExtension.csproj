@@ -15,11 +15,12 @@
   <ItemGroup>
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
-    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Xaml" />
     <Reference Include="WindowsBase" />
   </ItemGroup>
   <ItemGroup>
     <None Update="extension.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\setup-windows.ps1" Link="setup-windows.ps1" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

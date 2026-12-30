@@ -1,14 +1,142 @@
-.playnite-decky .error {
-  color: #ff8f87;
-}
+/* Page root (.pnd), modal content (.pnd-modal) and Quick Access panel (.pnd-panel) are styled separately. */
 
-.playnite-decky .pairing-code {
-  font-size: 48px;
-  font-weight: 700;
-  letter-spacing: 8px;
-  text-align: center;
-}
+.pnd-panel .error,
+.pnd-modal .error,
+.pnd .error { color: #ff9a92; }
+.pnd-panel .pnd-note,
+.pnd-modal .pnd-note,
+.pnd .pnd-note { color: #a7aeb6; font-size: 14px; }
+.pnd-panel .pairing-code { font-size: 48px; font-weight: 700; letter-spacing: 8px; text-align: center; }
 
-.playnite-decky .game-description {
-  overflow-wrap: anywhere;
+/* Steam's header and footer each cover 40px. */
+.pnd-page {
+  box-sizing: border-box;
+  margin-top: 40px;
+  height: calc(100% - 80px);
+  overflow: hidden;
+  color: #e3e5e7;
+  background: #0e141b;
+  font-size: 16px;
 }
+.pnd *, .pnd *::before, .pnd *::after { box-sizing: border-box; }
+.pnd h1 { margin: 0 0 8px; font-size: 32px; line-height: 1.15; }
+.pnd-library { display: flex; flex-direction: column; height: 100%; }
+
+.pnd-tabs { flex: none; position: relative; overflow-x: auto; padding: 8px 24px 4px; scrollbar-width: none; }
+.pnd-tabs::-webkit-scrollbar { display: none; }
+.pnd-tab-row { display: flex; gap: 6px; width: max-content; }
+.pnd .pnd-tab {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 16px; border-radius: 4px; white-space: nowrap;
+  color: #a7aeb6; font-weight: 600; cursor: pointer;
+}
+.pnd .pnd-tab-active { background: #e3e5e7; color: #0e141b; }
+.pnd .pnd-tab-saved { color: #e8bd6a; }
+.pnd .pnd-tab-saved.pnd-tab-active { background: #e8bd6a; color: #171103; }
+.pnd .pnd-tab-first-saved { margin-left: 18px; position: relative; }
+.pnd .pnd-tab-first-saved::before { content: ""; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 2px; background: #3d4450; }
+.pnd-tab-count { font-size: 14px; font-weight: 400; opacity: .75; }
+.pnd .pnd-tab.gpfocus, .pnd .pnd-tab:focus { outline: 3px solid #fff; outline-offset: 1px; }
+
+.pnd-status { flex: none; min-height: 26px; padding: 2px 26px 4px; color: #a7aeb6; font-size: 14px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pnd-actives { flex: none; position: relative; overflow-x: auto; padding: 4px 24px 8px; scrollbar-width: none; }
+.pnd-actives::-webkit-scrollbar { display: none; }
+.pnd-active-row { display: flex; gap: 8px; width: max-content; }
+.pnd .pnd-active { display: flex; align-items: center; gap: 10px; padding: 5px 12px; border-radius: 4px; background: #24405c; color: #fff;
+  font-size: 15px; white-space: nowrap; scroll-margin: 24px; cursor: pointer; }
+.pnd-active-x { color: #8fc7ff; font-size: 13px; }
+.pnd .pnd-active.gpfocus, .pnd .pnd-active:focus { outline: 3px solid #fff; outline-offset: -1px; }
+
+.pnd-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 24px; scroll-padding: 16px 0; scrollbar-width: none; }
+.pnd-scroll::-webkit-scrollbar, .pnd-game-text::-webkit-scrollbar { display: none; }
+.pnd-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 14px 16px; padding: 10px 0 20px; }
+.pnd .pnd-card { min-width: 0; scroll-margin: 16px; cursor: pointer; outline: none; }
+.pnd-cover {
+  position: relative; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(160deg, #2c3440, #1b212a);
+  transition: transform .12s ease-out;
+}
+.pnd-cover img { width: 100%; height: 100%; object-fit: cover; }
+.pnd-cover-name { padding: 10px; text-align: center; font-size: 15px; font-weight: 600; color: #c3c9d0; overflow-wrap: anywhere; }
+.pnd-card-name { margin-top: 8px; font-size: 14px; line-height: 18px; color: #a7aeb6;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pnd .pnd-card.gpfocus .pnd-cover, .pnd .pnd-card:focus .pnd-cover {
+  transform: scale(1.06); box-shadow: 0 0 0 3px #fff, 0 10px 24px rgba(0, 0, 0, .6);
+}
+.pnd .pnd-card.gpfocus .pnd-card-name, .pnd .pnd-card:focus .pnd-card-name { color: #fff; margin-top: 14px; margin-bottom: -6px; }
+.pnd .pnd-missing .pnd-cover img, .pnd .pnd-missing .pnd-cover-name { opacity: .38; filter: grayscale(.7); }
+
+.pnd-message { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 32px; text-align: center; }
+.pnd-center { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px 64px; text-align: center; }
+.pnd-center p { margin: 6px 0; font-size: 18px; max-width: 760px; }
+.pnd-center .pnd-note { color: #a7aeb6; font-size: 15px; }
+.pnd .pnd-launch-cover { flex: none; width: 190px; margin-bottom: 18px; }
+.pnd-spinner { display: inline-block; width: 22px; height: 22px; margin-right: 10px; vertical-align: middle; }
+
+.pnd-actions, .pnd-modal .pnd-actions { display: flex; gap: 12px; justify-content: center; margin: 16px 0 8px; }
+.pnd .pnd-actions button { width: auto; min-width: 180px; flex: none; }
+
+.pnd-game { position: relative; height: 100%; }
+.pnd-game-background { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: .28;
+  -webkit-mask-image: linear-gradient(#000 30%, transparent); mask-image: linear-gradient(#000 30%, transparent); }
+.pnd-game-content { position: relative; display: flex; gap: 36px; height: 100%; padding: 28px 48px 0; }
+.pnd .pnd-game-cover { flex: none; width: 270px; height: 405px; box-shadow: 0 14px 40px rgba(0, 0, 0, .55); }
+.pnd-game-text { flex: 1; min-width: 0; overflow: hidden auto; padding: 4px 12px 24px; scrollbar-width: none; }
+.pnd-game-text .pnd-actions { justify-content: flex-start; margin: 14px 0; }
+.pnd-warning { color: #e8bd6a; }
+.pnd-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; margin: 12px 0 20px; }
+.pnd-facts dt { font-size: 14px; color: #8f98a3; }
+.pnd-facts dd { margin: 2px 0 0; font-size: 16px; }
+.pnd .pnd-paragraph { padding: 6px 10px; margin: 0 -10px 6px; border-radius: 4px; line-height: 1.55; overflow-wrap: anywhere; scroll-margin: 24px; }
+.pnd .pnd-paragraph.gpfocus, .pnd .pnd-paragraph:focus { background: rgba(255, 255, 255, .08); outline: none; }
+
+.pnd-modal h2 { margin: 0 0 12px; font-size: 22px; }
+.pnd-modal > button { width: 100%; margin: 6px 0; }
+/* With the advanced settings open the dialog is taller than the screen. */
+.pnd-modal { max-height: 72vh; overflow-y: auto; }
+.pnd-panel .pnd-wrap { overflow-wrap: anywhere; }
+.pnd-saved-pc { display: flex; gap: 8px; width: 100%; }
+.pnd-panel .pnd-saved-connect { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pnd-panel .pnd-saved-connect span { display: block; }
+.pnd-panel .pnd-saved-delete { flex: none; width: auto; min-width: 0; padding: 8px 12px; }
+
+.pnd-filter { display: flex; flex-direction: column; height: 100%; }
+.pnd-filter-head { flex: none; display: flex; align-items: center; gap: 24px; padding: 14px 32px 12px; }
+.pnd-filter-title { flex: 1; min-width: 0; }
+.pnd-filter-title h1 { margin: 0 0 2px; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pnd-filter-title .pnd-note { font-size: 15px; }
+.pnd .pnd-filter-head .pnd-actions { margin: 0; }
+.pnd-filter-body { flex: 1; min-height: 0; display: flex; }
+.pnd-sections { flex: none; width: 400px; overflow-y: auto; padding: 6px 12px 24px 24px; scrollbar-width: none; }
+.pnd-sections::-webkit-scrollbar, .pnd-pane::-webkit-scrollbar { display: none; }
+.pnd .pnd-section { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 9px 12px; border-radius: 4px;
+  scroll-margin: 24px; cursor: pointer; }
+.pnd-section > span:first-child { flex: none; }
+.pnd-section-value { min-width: 0; color: #8fc7ff; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pnd .pnd-section-on { background: #232d39; font-weight: 600; }
+.pnd-section-on .pnd-section-value { font-weight: 400; }
+.pnd-pane { flex: 1; min-width: 0; overflow-y: auto; padding: 10px 32px 32px 24px; border-left: 1px solid #232d39; scroll-padding: 24px 0; scrollbar-width: none; }
+.pnd-pane h2 { margin: 0 0 12px; font-size: 20px; }
+.pnd-pane-body > * { margin-bottom: 14px; }
+.pnd-pane-body .pnd-actions { justify-content: flex-start; flex-wrap: wrap; }
+.pnd-pane-body p { margin-top: 0; }
+.pnd-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.pnd .pnd-choice { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: 4px;
+  background: #18202a; scroll-margin: 40px; cursor: pointer; }
+.pnd .pnd-choice-on { background: #24405c; color: #fff; }
+.pnd-choice-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pnd-choice-count { flex: none; color: #a7aeb6; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pnd-choice-on .pnd-choice-count { color: #cfe4f8; }
+.pnd-mark { flex: none; width: 20px; height: 20px; border: 2px solid #7d8894; border-radius: 3px; font-size: 14px; line-height: 16px; text-align: center; }
+.pnd-mark-round { border-radius: 50%; }
+.pnd-choice-on .pnd-mark { border-color: #8fc7ff; background: #8fc7ff; color: #0e141b; font-weight: 700; }
+.pnd-choice-on .pnd-mark-round { background: radial-gradient(#8fc7ff 45%, transparent 50%); }
+.pnd-pills { display: flex; gap: 6px; }
+.pnd .pnd-pill { padding: 7px 16px; border-radius: 4px; background: #18202a; color: #c3c9d0; cursor: pointer; }
+.pnd .pnd-pill-on { background: #24405c; color: #fff; }
+.pnd .pnd-section.gpfocus, .pnd .pnd-section:focus, .pnd .pnd-choice.gpfocus, .pnd .pnd-choice:focus,
+.pnd .pnd-pill.gpfocus, .pnd .pnd-pill:focus { outline: 3px solid #fff; outline-offset: -1px; }
+.pnd-range { display: grid; grid-template-columns: 160px 160px; gap: 12px; }

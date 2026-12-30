@@ -3,12 +3,14 @@ using Playnite.SDK.Events;
 using Playnite.SDK.Plugins;
 using PlayniteDeckyExtension.Services;
 using System;
+using System.Threading.Tasks;
 
 namespace PlayniteDeckyExtension
 {
     public class Plugin : GenericPlugin
     {
         private readonly PluginSettings _settings;
+        private readonly LaunchManager _launcher;
         private readonly ApiServer _apiServer;
 
         public override Guid Id => Guid.Parse("8e2f1c6e-6a6a-4f0d-9b5c-7a0d1f8b2c44");
@@ -18,34 +20,47 @@ namespace PlayniteDeckyExtension
             Properties = new GenericPluginProperties { HasSettings = true };
             var saved = LoadPluginSettings<PluginSettings>();
             _settings = saved ?? new PluginSettings();
-            if (saved == null) SavePluginSettings(_settings);
-            _settings.SettingsSaved = () => SavePluginSettings(_settings);
-            _apiServer = new ApiServer(api, _settings);
+            if (_settings.EnsureHostId() || saved == null) SavePluginSettings(_settings);
+            _launcher = new LaunchManager(api, _settings, GetPluginUserDataPath());
+            _apiServer = new ApiServer(api, _settings, _launcher);
+            _apiServer.Changed += ReportServer;
+            _settings.SettingsSaved = () =>
+            {
+                SavePluginSettings(_settings);
+                Task.Run(_apiServer.ApplyPort);
+            };
+            // The server may have been restarted with a port that was only on screen.
+            _settings.EditCancelled = () => Task.Run(_apiServer.ApplyPort);
         }
 
         public override void OnApplicationStarted(OnApplicationStartedEventArgs e)
         {
             base.OnApplicationStarted(e);
-            if (!_settings.AutoStart) return;
+            if (_settings.AutoStart) _apiServer.Start();
+        }
 
-            try
-            {
-                _apiServer.Start();
-            }
-            catch (Exception ex)
-            {
-                PlayniteApi.Notifications.Add(new NotificationMessage(
-                    "PlayniteDeckyApiStartup",
-                    $"Playnite Decky could not start its API on port {_settings.ApiPort}: {ex.Message}",
-                    NotificationType.Error));
-            }
+        private void ReportServer()
+        {
+            const string id = "PlayniteDeckyApiStartup";
+            PlayniteApi.Notifications.Remove(id);
+            if (_apiServer.State.Problem is string problem)
+                PlayniteApi.Notifications.Add(new NotificationMessage(id, $"The Playnite Decky server is not running. {problem}", NotificationType.Error));
         }
 
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs e)
         {
-            _apiServer.Stop();
+            _apiServer.Dispose();
+            _launcher.Dispose();
             base.OnApplicationStopped(e);
         }
+
+        public override void OnGameStarting(OnGameStartingEventArgs args) => _launcher.OnGameStarting(args.Game);
+
+        public override void OnGameStarted(OnGameStartedEventArgs args) => _launcher.OnGameStarted(args.Game, args.StartedProcessId);
+
+        public override void OnGameStopped(OnGameStoppedEventArgs args) => _launcher.OnGameStopped(args.Game);
+
+        public override void OnGameStartupCancelled(OnGameStartupCancelledEventArgs args) => _launcher.OnGameStartupCancelled(args.Game);
 
         public override ISettings GetSettings(bool firstRunSettings)
         {
@@ -54,7 +69,7 @@ namespace PlayniteDeckyExtension
 
         public override System.Windows.Controls.UserControl GetSettingsView(bool firstRunSettings)
         {
-            return new Views.PluginSettingsView(_settings);
+            return new Views.PluginSettingsView(_settings, _apiServer);
         }
     }
 }

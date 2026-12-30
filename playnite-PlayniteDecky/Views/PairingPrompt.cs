@@ -64,6 +64,12 @@ namespace PlayniteDeckyExtension.Views
                 if (!answered) answer(false);
             };
 
+            // The Deck may have cancelled while the window was being made.
+            if (session.IsClosed)
+            {
+                window.Close();
+                return;
+            }
             timer.Start();
             window.Show();
             window.Activate();

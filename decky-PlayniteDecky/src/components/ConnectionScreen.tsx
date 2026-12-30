@@ -5,6 +5,7 @@ import {
   FoundHost, Pairing, Profile,
 } from "../backend/api";
 import { errorMessage } from "./errorMessage";
+import SavedPcs from "./SavedPcs";
 
 interface ConnectionScreenProps {
   onConnected: (profile: Profile) => void;
@@ -15,7 +16,7 @@ interface ConnectionScreenProps {
 export default function ConnectionScreen({ onConnected, profiles, initialError }: ConnectionScreenProps) {
   const [host, setHost] = useState("");
   const [port, setPort] = useState("19821");
-  const [useSsl, setUseSsl] = useState(false);
+  const [useSsl, setUseSsl] = useState(true);
   const [advanced, setAdvanced] = useState(false);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,6 +51,15 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
 
   const pair = (host: string, port: number, useSsl: boolean) =>
     run(async () => setPairing(await startPairing(host, port, useSsl)));
+  // The token is only sent without encryption if that was asked for, so this is not tried by itself.
+  const withToken = () => run(async () => {
+    try {
+      onConnected(await connectProfile("", host, Number(port), token, useSsl));
+    } catch (error) {
+      if (!useSsl) throw error;
+      throw new Error(`${errorMessage(error)} If "Set up Windows" was never used in the extension's settings on the PC, turn off Use HTTPS.`);
+    }
+  });
 
   useEffect(() => {
     void search();
@@ -112,16 +122,8 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
   return (
     <>
       {profiles.length > 0 && (
-        <PanelSection title="Saved PCs">
-          {profiles.map(profile => (
-            <PanelSectionRow key={profile.id}>
-              <ButtonItem layout="below" disabled={busy} description={profile.host}
-                onClick={() => void run(async () => onConnected(await connectSavedProfile(profile.id)))}>
-                {profile.name}
-              </ButtonItem>
-            </PanelSectionRow>
-          ))}
-        </PanelSection>
+        <SavedPcs profiles={profiles} busy={busy} onDeleted={() => setError("")}
+          onConnect={profile => void run(async () => onConnected(await connectSavedProfile(profile.id)))} />
       )}
       <PanelSection title="PCs on this network" spinner={searching}>
         {found.map(pc => (
@@ -150,7 +152,8 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
         </PanelSectionRow>
         <PanelSectionRow>
           <ButtonItem layout="below" disabled={busy || !host.trim()}
-            onClick={() => void pair(host, Number(port), useSsl)}>
+            // Without HTTPS asked for, the backend takes whichever of the two the PC answers.
+            onClick={() => void pair(host, Number(port), false)}>
             {busy ? "Connecting…" : "Pair"}
           </ButtonItem>
         </PanelSectionRow>
@@ -163,14 +166,15 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
               <TextField label="Port" mustBeNumeric value={port} onChange={event => setPort(event.target.value)} />
             </PanelSectionRow>
             <PanelSectionRow>
-              <ToggleField label="Use HTTPS" checked={useSsl} onChange={setUseSsl} />
-            </PanelSectionRow>
-            <PanelSectionRow>
               <TextField label="Token (instead of pairing)" bIsPassword value={token} onChange={event => setToken(event.target.value)} />
             </PanelSectionRow>
             <PanelSectionRow>
+              <ToggleField label="Use HTTPS" description="For connecting with a token. Pairing finds this out by itself."
+                checked={useSsl} onChange={setUseSsl} />
+            </PanelSectionRow>
+            <PanelSectionRow>
               <ButtonItem layout="below" disabled={busy || !host.trim() || !token.trim()}
-                onClick={() => void run(async () => onConnected(await connectProfile("", host, Number(port), token, useSsl)))}>
+                onClick={() => void withToken()}>
                 Connect with token
               </ButtonItem>
             </PanelSectionRow>

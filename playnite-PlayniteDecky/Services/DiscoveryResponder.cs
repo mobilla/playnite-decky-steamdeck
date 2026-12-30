@@ -18,10 +18,12 @@ namespace PlayniteDeckyExtension.Services
         // Fixed, so a PC with a custom API port is still found.
         public const int Port = 19821;
         private const string Probe = "playnite-decky:discover:1";
-        private readonly PluginSettings _settings;
+        private readonly byte[] _reply;
         private UdpClient? _client;
 
-        public DiscoveryResponder(PluginSettings settings) => _settings = settings;
+        /// <param name="port">What the server runs with, which can differ from the settings while they are being edited.</param>
+        public DiscoveryResponder(int port, bool useSsl, string hostId) => _reply = Encoding.UTF8.GetBytes(
+            JsonConvert.SerializeObject(new { service = "playnite-decky", name = HostInfo.Name, port, useSsl, hostId }));
 
         public void Start()
         {
@@ -41,14 +43,7 @@ namespace PlayniteDeckyExtension.Services
                     if (Encoding.UTF8.GetString(received.Buffer) != Probe || !IsOnLocalSubnet(received.RemoteEndPoint.Address))
                         continue;
 
-                    var reply = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new
-                    {
-                        service = "playnite-decky",
-                        name = HostInfo.Name,
-                        port = _settings.ApiPort,
-                        useSsl = _settings.UseSsl
-                    }));
-                    await client.SendAsync(reply, reply.Length, received.RemoteEndPoint);
+                    await client.SendAsync(_reply, _reply.Length, received.RemoteEndPoint);
                 }
                 catch (ObjectDisposedException)
                 {
