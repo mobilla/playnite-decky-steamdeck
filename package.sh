@@ -16,7 +16,7 @@ mkdir release
 dotnet restore playnite-PlayniteDecky/PlayniteDeckyExtension.csproj --locked-mode
 dotnet build playnite-PlayniteDecky/PlayniteDeckyExtension.csproj -c Release --no-restore
 
-python3 - <<'PY'
+python - <<'PY'
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -28,7 +28,7 @@ with ZipFile("release/PlayniteDeckyExtension.pext", "w", ZIP_DEFLATED) as archiv
             archive.write(file, file.name)
 
 PY
-python3 .github/scripts/pack-decky.py
+python .github/scripts/pack-decky.py
 cp setup-windows.ps1 release/
 
 echo

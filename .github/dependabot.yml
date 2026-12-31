@@ -10,6 +10,7 @@ updates:
   - package-ecosystem: nuget
     directories:
       - /playnite-PlayniteDecky
+      - /playnite-PlayniteDecky.Tests
     schedule:
       interval: monthly
     groups:
@@ -21,4 +22,11 @@ updates:
       interval: monthly
     groups:
       decky:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /decky-PlayniteDecky
+    schedule:
+      interval: monthly
+    groups:
+      python-tests:
         patterns: ["*"]

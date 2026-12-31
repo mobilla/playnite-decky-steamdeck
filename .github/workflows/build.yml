@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   package:
-    name: Build and test Deck and PC
+    name: Package plugins and test Decky
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -29,9 +29,39 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 8.0.x
+      - run: python -m pip install --require-hashes -r decky-PlayniteDecky/requirements-test.txt
       - run: ./package.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playnite-decky
           path: release/
           if-no-files-found: error
+
+  windows-tests:
+    name: Test Playnite on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Run C# tests
+        shell: bash
+        run: |
+          project=playnite-PlayniteDecky.Tests/PlayniteDeckyExtension.Tests.csproj
+          dotnet restore "$project" --locked-mode
+          dotnet test "$project" -c Release --no-restore
+
+  required:
+    name: Build and test Deck and PC
+    needs: [package, windows-tests]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require packaging and both test suites
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          WINDOWS_RESULT: ${{ needs.windows-tests.result }}
+        run: test "$PACKAGE_RESULT" = success && test "$WINDOWS_RESULT" = success
