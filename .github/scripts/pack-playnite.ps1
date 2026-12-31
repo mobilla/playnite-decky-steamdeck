@@ -7,18 +7,19 @@ if ($Tag -cnotmatch '^v(\d+\.\d+\.\d+)(-rc[1-9]\d*)?$') {
 $version = $Matches[1]
 $toolbox = & "$PSScriptRoot/get-toolbox.ps1"
 $staging = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'playnite-package')
+$output = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'playnite-toolbox-output')
 $release = (New-Item -ItemType Directory -Force release).FullName
 # Toolbox excludes framework and Playnite-provided assemblies, including Newtonsoft.Json and System.ValueTuple.
 $files = @('extension.yaml', 'PlayniteDeckyExtension.dll', 'setup-windows.ps1')
 foreach ($file in $files) {
     Copy-Item -LiteralPath "playnite-PlayniteDecky/bin/Release/net462/$file" -Destination $staging.FullName
 }
-$process = Start-Process -FilePath $toolbox -ArgumentList @('pack', "`"$($staging.FullName)`"", "`"$release`"") -NoNewWindow -Wait -PassThru
+$process = Start-Process -FilePath $toolbox -ArgumentList @('pack', "`"$($staging.FullName)`"", "`"$($output.FullName)`"") -NoNewWindow -Wait -PassThru
 if ($process.ExitCode -ne 0) { throw 'Toolbox failed to pack the Playnite extension.' }
-$packages = @(Get-ChildItem -LiteralPath $release -Filter '*.pext')
+$packages = @(Get-ChildItem -LiteralPath $output.FullName -Filter '*.pext')
 if ($packages.Count -ne 1) { throw 'Expected exactly one Playnite package.' }
 $package = Join-Path $release 'PlayniteDeckyExtension.pext'
-if ($packages[0].FullName -ne $package) { Move-Item -LiteralPath $packages[0].FullName -Destination $package }
+Copy-Item -LiteralPath $packages[0].FullName -Destination $package
 
 $zip = [System.IO.Compression.ZipFile]::OpenRead($package)
 try {
