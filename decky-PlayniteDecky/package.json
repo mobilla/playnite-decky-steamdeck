@@ -2,12 +2,13 @@
   "name": "playnite-decky",
   "version": "1.0.0",
   "description": "Browse and manage your Playnite library from Steam Deck",
+  "packageManager": "pnpm@10.34.11",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/test_structure.cjs && node --test tests/races.test.cjs tests/library.test.cjs && python3 -m unittest discover -s tests"
+    "test": "node tests/test_structure.cjs && node --test tests/races.test.cjs tests/library.test.cjs && python -m unittest discover -s tests"
   },
   "keywords": [
     "decky",
@@ -17,19 +18,19 @@
   "author": "Mobilla",
   "license": "MIT",
   "dependencies": {
-    "@decky/api": "^1.1.3",
-    "@decky/ui": "^5.0.4",
-    "tslib": "^2.7.0"
+    "@decky/api": "1.2.0",
+    "@decky/ui": "5.0.4",
+    "tslib": "2.9.1"
   },
   "devDependencies": {
-    "@decky/rollup": "^1.0.2",
+    "@decky/rollup": "1.0.2",
     "@types/react": "19.1.1",
-    "rollup": "^4.53.3",
-    "typescript": "^5.6.2"
+    "rollup": "4.70.2",
+    "typescript": "5.9.3"
   },
   "pnpm": {
     "overrides": {
-      "@decky/rollup>@rollup/plugin-commonjs": "^29.0.0"
+      "@decky/rollup>@rollup/plugin-commonjs": "29.1.2"
     }
   }
 }

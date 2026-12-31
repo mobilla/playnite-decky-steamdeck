@@ -13,7 +13,8 @@ mkdir release
   pnpm run test
   pnpm run build
 )
-dotnet build playnite-PlayniteDecky/PlayniteDeckyExtension.csproj -c Release
+dotnet restore playnite-PlayniteDecky/PlayniteDeckyExtension.csproj --locked-mode
+dotnet build playnite-PlayniteDecky/PlayniteDeckyExtension.csproj -c Release --no-restore
 
 python3 - <<'PY'
 from pathlib import Path
@@ -26,15 +27,8 @@ with ZipFile("release/PlayniteDeckyExtension.pext", "w", ZIP_DEFLATED) as archiv
         if file.suffix != ".pdb":
             archive.write(file, file.name)
 
-# Decky expects a single top-level plugin folder.
-source = Path("decky-PlayniteDecky")
-files = [source / name for name in ("plugin.json", "package.json", "main.py", "dist/index.js")]
-files += sorted((source / "backend").rglob("*.py"))
-with ZipFile("release/playnite-decky.zip", "w", ZIP_DEFLATED) as archive:
-    for file in files:
-        # The plugin keeps its installed name, so saved profiles survive updates.
-        archive.write(file, f"playnite-decky/{file.relative_to(source).as_posix()}")
 PY
+python3 .github/scripts/pack-decky.py
 cp setup-windows.ps1 release/
 
 echo
