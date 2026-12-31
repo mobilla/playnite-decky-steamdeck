@@ -20,13 +20,57 @@ namespace PlayniteDeckyExtension.Services
         private readonly object _sync = new object();
         private readonly string _path;
         private List<Deck> _decks;
+        private bool _unreadable;
+        internal string? Problem { get; private set; }
 
         internal PairedDecks(string dataDirectory)
         {
             _path = Path.Combine(dataDirectory, "paired-decks.json");
-            _decks = File.Exists(_path)
-                ? JsonConvert.DeserializeObject<List<Deck>>(File.ReadAllText(_path)) ?? new List<Deck>()
-                : new List<Deck>();
+            _decks = Load();
+        }
+
+        private List<Deck> Load()
+        {
+            try
+            {
+                var stored = JsonInput.Deserialize<List<Deck?>>(File.ReadAllText(_path))
+                    ?? throw new JsonSerializationException("Expected a list of paired Decks.");
+                var valid = new List<Deck>();
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var deck in stored)
+                {
+                    if (deck == null || !Guid.TryParseExact(deck.Id, "D", out var id) || id == Guid.Empty ||
+                        string.IsNullOrWhiteSpace(deck.Name) || string.IsNullOrEmpty(deck.ProtectedToken) || !ids.Add(deck.Id)) continue;
+                    deck.Id = id.ToString("D");
+                    valid.Add(deck);
+                }
+                if (valid.Count != stored.Count) Problem = "Some invalid or duplicate paired Deck entries were ignored.";
+                return valid;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException) { }
+            catch (JsonException)
+            {
+                try
+                {
+                    File.Move(_path, $"{_path}.corrupt-{Guid.NewGuid():N}");
+                    Problem = "The damaged paired Deck list was backed up. Pair your Decks again.";
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MarkUnreadable();
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                MarkUnreadable();
+            }
+            return new List<Deck>();
+        }
+
+        private void MarkUnreadable()
+        {
+            _unreadable = true;
+            Problem = "The paired Deck list could not be read. Restore access to paired-decks.json and restart Playnite before pairing again.";
         }
 
         internal event Action? Changed;
@@ -36,17 +80,22 @@ namespace PlayniteDeckyExtension.Services
             lock (_sync) return _decks.Select(deck => (deck.Id, deck.Name)).ToArray();
         }
 
-        internal (string Id, string Token) Register(string name)
+        internal (string Id, string Token) Register(Guid id, string name)
         {
             var token = Handshake.CreateNonce();
             var deck = new Deck
             {
-                Id = Guid.NewGuid().ToString("D"),
+                Id = id.ToString("D"),
                 Name = name,
                 ProtectedToken = Convert.ToBase64String(ProtectedData.Protect(
                     Encoding.UTF8.GetBytes(token), null, DataProtectionScope.CurrentUser))
             };
-            lock (_sync) Save(new List<Deck>(_decks) { deck });
+            lock (_sync)
+            {
+                var updated = _decks.Where(existing => existing.Id != deck.Id).ToList();
+                updated.Add(deck);
+                Save(updated);
+            }
             Changed?.Invoke();
             return (deck.Id, token);
         }
@@ -94,6 +143,7 @@ namespace PlayniteDeckyExtension.Services
         // Only publish the new list after it has been written. The settings editor has its own save and cancel lifecycle.
         private void Save(List<Deck> decks)
         {
+            if (_unreadable) throw new IOException(Problem);
             Directory.CreateDirectory(Path.GetDirectoryName(_path));
             var temporary = _path + ".tmp";
             try

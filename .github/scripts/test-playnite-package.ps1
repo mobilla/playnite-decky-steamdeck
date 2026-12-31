@@ -24,3 +24,14 @@ try {
 } catch {
     if ($_.Exception.InnerException.GetType().FullName -ne 'Newtonsoft.Json.JsonReaderException') { throw }
 }
+
+$settingsType = $extension.GetType('PlayniteDeckyExtension.PluginSettings', $true)
+$runtime = [Reflection.Assembly]::LoadFrom((Join-Path $Playnite 'Playnite.dll'))
+$serialization = $runtime.GetType('Playnite.Common.Serialization', $true)
+$settings = $serialization.GetMethod('FromJson').MakeGenericMethod($settingsType).Invoke($null, @('{"BearerToken":"obsolete"}'))
+$legacy = $settingsType.GetProperty('HadLegacyToken', [Reflection.BindingFlags]'Instance, NonPublic')
+$converters = [Array]::CreateInstance($hostJson.GetType('Newtonsoft.Json.JsonConverter', $true), 0)
+$serialized = $serialization.GetMethod('ToJson').Invoke($null, @($settings, $false, $converters))
+if (!$legacy.GetValue($settings) -or $serialized -match 'BearerToken|obsolete') {
+    throw 'Playnite settings serialization did not migrate the legacy token.'
+}

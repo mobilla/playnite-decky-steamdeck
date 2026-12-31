@@ -14,6 +14,7 @@ namespace PlayniteDeckyExtension.Services
         /// <summary>Empty until the Deck has confirmed.</summary>
         public string Code { get; set; } = string.Empty;
         public string DeviceName { get; set; } = string.Empty;
+        public Guid DeckId { get; internal set; }
         public DateTime ExpiresAt { get; set; }
         public PairingState State { get; set; } = PairingState.Pending;
 
@@ -71,7 +72,7 @@ namespace PlayniteDeckyExtension.Services
         /// Gives the session its number. Null if there is nothing to confirm (anymore). A wrong nonce ends the attempt, so that
         /// nobody can try several.
         /// </summary>
-        public PairingSession? Confirm(string requestId, string deckNonce, string fingerprint)
+        public PairingSession? Confirm(string requestId, string deckNonce, string fingerprint, Guid deckId)
         {
             lock (_sync)
             {
@@ -85,6 +86,7 @@ namespace PlayniteDeckyExtension.Services
                     return null;
                 }
                 _session.Code = Handshake.GetCode(requestId, deckNonce, _session.Nonce, fingerprint);
+                _session.DeckId = deckId;
                 _session.ExpiresAt = now + Lifetime;
                 return _session;
             }
@@ -112,16 +114,16 @@ namespace PlayniteDeckyExtension.Services
         }
 
         /// <summary>Returns the state. A finished session is forgotten, so approval is collected only once.</summary>
-        public PairingState Collect(string requestId, out string? deviceName)
+        public PairingState Collect(string requestId, out PairingSession? approved)
         {
             lock (_sync)
             {
-                deviceName = null;
+                approved = null;
                 Expire(_utcNow());
                 if (_session == null || _session.RequestId != requestId) return PairingState.Expired;
 
                 var state = _session.State;
-                if (state == PairingState.Approved) deviceName = _session.DeviceName;
+                if (state == PairingState.Approved) approved = _session;
                 if (state != PairingState.Pending) _session = null;
                 return state;
             }

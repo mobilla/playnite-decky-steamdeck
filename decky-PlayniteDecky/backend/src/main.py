@@ -15,7 +15,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Awaitable, Optional, Dict, Any, List, Sequence, Tuple
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import aiohttp
 
@@ -47,10 +47,9 @@ REQUEST_ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 STREAM_ARGUMENTS = re.compile(
     r"--resolution\0\d+x\d+\0--fps\0\d+\0--(no-)?game-optimization(\0--(no-)?hdr)?(\0--bitrate\0\d+)?"
     r"(\0--audio-config\0(stereo|5\.1-surround|7\.1-surround))?(\0--(no-)?audio-on-host)?")
-# A PC that has not shown who it is only gets to send a short answer.
-MAX_ANONYMOUS_BYTES = 16 * 1024
+MAX_PUBLIC_JSON_BYTES = 16 * 1024
+MAX_AUTHENTICATED_JSON_BYTES = 16 * 1024 * 1024
 MAX_CANDIDATES = 8
-# How long a PC on plain http counts as the right one. After that its address could belong to another device.
 
 
 class AddressError(RuntimeError):
@@ -501,6 +500,7 @@ class PlayniteBackend:
         self.runtime_dir = Path(runtime_dir)
         self.runtime_dir.mkdir(parents=True, exist_ok=True)
         self.profiles_file = self.runtime_dir / "profiles.json"
+        self.pairing_identity_file = self.runtime_dir / "pairing-identity.json"
         self.profiles: Dict[str, Profile] = {}
         self.active_profile_id: Optional[str] = None
         # Held here so pairing survives the Decky panel being closed and reopened.
@@ -515,7 +515,6 @@ class PlayniteBackend:
         # Whether the latest request to the active PC got no answer at all, which is when waking it can help.
         self.unreachable = False
         self._searches: Dict[Profile, asyncio.Task] = {}
-        # Until when a PC without a pinned certificate counts as the right one, by address and token.
         self._stream_host = ""
         self.images = ImageCache(self.runtime_dir / "covers")
         self._load_profiles()
@@ -524,6 +523,7 @@ class PlayniteBackend:
         if self.profiles_file.exists():
             try:
                 data = json.loads(self.profiles_file.read_text(encoding="utf-8"))
+                scrubbed = False
                 for p in data.get("profiles", []):
                     try:
                         profile = Profile(
@@ -540,8 +540,17 @@ class PlayniteBackend:
                     except (KeyError, TypeError, ValueError):
                         logger.warning("Skipping an invalid saved Playnite profile")
                         continue
-                    self.profiles[profile.id] = profile if profile.is_paired else profile.changed(token="")
+                    if not profile.is_paired and profile.token:
+                        p["token"] = ""
+                        profile = profile.changed(token="")
+                        scrubbed = True
+                    self.profiles[profile.id] = profile
                 self.active_profile_id = data.get("active_profile_id")
+                if scrubbed:
+                    try:
+                        write_json_atomic(self.profiles_file, data)
+                    except OSError:
+                        logger.warning("Could not remove obsolete tokens from saved Playnite profiles")
             except Exception as e:
                 logger.error(f"Failed to load profiles: {e}")
 
@@ -672,16 +681,29 @@ class PlayniteBackend:
             raise RuntimeError(UPDATE_MESSAGE)
         if not isinstance(pc_nonce, str) or not HEX_256.fullmatch(pc_nonce) or not host_id:
             raise RuntimeError("Host returned an unexpected pairing reply")
+        known = self._find_saved(pairing["profile"])
+        deck_id = known.deck_id if known and known.host_id == host_id and known.deck_id else self._pairing_deck_id(host_id)
+        pairing["profile"] = pairing["profile"].changed(deck_id=deck_id)
         pairing["code"] = pairing_code(request_id, nonce, pc_nonce, profile.fingerprint)
         # Known before the PC shows its prompt, so that a cancel from here on also takes that away.
         self.pairing = pairing
         try:
-            await self._request(pairing["profile"], "POST", "/pair/confirm", json={"requestId": request_id, "nonce": nonce})
+            await self._request(pairing["profile"], "POST", "/pair/confirm",
+                                json={"requestId": request_id, "nonce": nonce, "deckId": deck_id})
         except RuntimeError:
             if self.pairing is pairing:
                 self.pairing = None
                 raise
         return self.get_pairing()
+
+    def _pairing_deck_id(self, host_id: str) -> str:
+        # Keep the Deck ID stable across retries, with a distinct ID for each PC.
+        seed = read_json(self.pairing_identity_file).get("seed")
+        if not isinstance(seed, str) or not HEX_256.fullmatch(seed):
+            seed = secrets.token_hex(32)
+            write_json_atomic(self.pairing_identity_file, {"seed": seed})
+        digest = hmac.digest(bytes.fromhex(seed), host_id.encode("ascii"), "sha256")
+        return str(UUID(bytes=digest[:16], version=4))
 
     async def _first_contact(self, profile: Profile) -> Profile:
         """Holds the PC to the certificate that it shows first. The code then proves that it is the PC's own."""
@@ -709,7 +731,7 @@ class PlayniteBackend:
                 return {"state": state}
             token = reply.get("token")
             deck_id = clean_host_id(reply.get("deckId"))
-            if not isinstance(token, str) or not HEX_256.fullmatch(token) or not deck_id:
+            if not isinstance(token, str) or not HEX_256.fullmatch(token) or deck_id != profile.deck_id:
                 raise RuntimeError("Host returned an unexpected pairing credential. Pair again.")
             # The PC hands the credential out once, so save it before doing anything else.
             return {"state": "approved", "profile": self._remember(profile.changed(token=token, deck_id=deck_id))}
@@ -902,14 +924,14 @@ class PlayniteBackend:
                         if resp.content_type != "application/json":
                             # Not from the extension, which always explains itself.
                             raise AddressError(f"Host returned HTTP {resp.status}")
-                        payload = await self._read_json(resp, profile)
+                        payload = await self._read_json(resp, public)
                         message = payload.get("error") if isinstance(payload, dict) else None
                         raise RuntimeError(message[:500] if isinstance(message, str) else f"Host returned HTTP {resp.status}")
                     if binary:
                         if resp.content_type != "image/jpeg" or (resp.content_length or 0) > MAX_IMAGE_BYTES:
                             raise RuntimeError("Host returned an unexpected image")
                         return await self._read(resp, MAX_IMAGE_BYTES, "Host returned an unexpected image")
-                    return await self._read_json(resp, profile)
+                    return await self._read_json(resp, public)
         except (aiohttp.ContentTypeError, json.JSONDecodeError, UnicodeDecodeError) as error:
             raise AddressError("Host returned an invalid JSON response") from error
         except TimeoutError as error:
@@ -925,10 +947,11 @@ class PlayniteBackend:
             # An answer that is not HTTP. A port that now speaks https gives this too.
             raise AddressError(f"Could not reach {where}. {error}") from error
 
-    async def _read_json(self, resp: Any, profile: Profile) -> Any:
-        if profile.token:
-            return await resp.json()
-        return json.loads(await self._read(resp, MAX_ANONYMOUS_BYTES, "Host returned an unexpected reply"))
+    async def _read_json(self, resp: Any, public: bool) -> Any:
+        if resp.content_type != "application/json":
+            raise AddressError("Host returned an invalid JSON response")
+        limit = MAX_PUBLIC_JSON_BYTES if public else MAX_AUTHENTICATED_JSON_BYTES
+        return json.loads(await self._read(resp, limit, "Host returned an unexpected reply"))
 
     @staticmethod
     async def _read(resp: Any, limit: int, message: str) -> bytes:
@@ -1187,7 +1210,7 @@ class PlayniteBackend:
             f"Moonlight paired: {'unknown' if moonlight['paired'] is None else moonlight['paired']}",
             f"Moonlight running: {bool(self._find_streams())}",
             f"Stream settings: {self.get_stream_settings()}",
-            f"Secure connection: {bool(profile and profile.fingerprint)}",
+            f"Secure connection: {bool(profile and profile.is_paired)}",
             f"Can find the PC at a new address: {bool(profile and profile.host_id)}",
             f"Can wake the PC: {bool(self._wake_targets())}",
             "",

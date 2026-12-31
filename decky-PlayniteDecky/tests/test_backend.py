@@ -150,7 +150,8 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.backend = PlayniteBackend(self.enterContext(TemporaryDirectory()))
         self.response = MagicMock(status=200, content_type="application/json")
-        self.response.json = AsyncMock()
+        self.response.payload = {}
+        self.response.content.iter_chunked = lambda size: chunks(json.dumps(self.response.payload).encode())
         self.session = self.enterContext(patch("backend.src.main.aiohttp.ClientSession")).return_value.__aenter__.return_value
         self.session.request = MagicMock()
         self.session.request.return_value.__aenter__.return_value = self.response
@@ -171,14 +172,14 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
     async def test_an_old_extension_is_told_to_update(self):
         save_profile(self.backend, "Old", "old", 19821, "token")
         for reply in ({"status": "ok"}, {"status": "ok", "apiVersion": 4}, {"status": "ok", "apiVersion": "5"}):
-            self.response.json.return_value = reply
+            self.response.payload = reply
             with self.assertRaisesRegex(ValueError, "Update the Playnite extension on your PC"):
                 await self.backend.fetch_status()
 
     async def test_library_passes_search_and_preset_and_raises_on_http_error(self):
         save_profile(self.backend, "Saved", "saved", 19821, "working")
         self.response.status = 404
-        self.response.json.return_value = {"error": "Preset not found"}
+        self.response.payload = {"error": "Preset not found"}
         with self.assertRaisesRegex(RuntimeError, "Preset not found"):
             await self.backend.fetch_library({"page": 2, "q": "Portal & co", "presetId": PRESET})
         args, kwargs = self.session.request.call_args
@@ -196,7 +197,7 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
 
     async def test_play_sends_the_action_only_when_one_was_chosen(self):
         save_profile(self.backend, "Saved", "saved", 19821, "working")
-        self.response.json.return_value = {"state": "starting"}
+        self.response.payload = {"state": "starting"}
         await self.backend.start_play(GAME)
         self.assertEqual(self.session.request.call_args.kwargs["json"], {"gameId": GAME, "display": DISPLAY, "screenMode": "resize"})
         await self.backend.start_play(GAME, 0)
@@ -232,7 +233,7 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
 
     async def test_play_cancel_and_stream_now_carry_the_request_id(self):
         save_profile(self.backend, "Saved", "saved", 19821, "working")
-        self.response.json.return_value = {"state": "starting"}
+        self.response.payload = {"state": "starting"}
         await self.backend.start_play(GAME, None, PRESET)
         self.assertEqual(self.session.request.call_args.kwargs["json"], {"gameId": GAME, "display": DISPLAY, "screenMode": "resize", "requestId": PRESET})
         for call, path in ((self.backend.cancel_play, "cancel"), (self.backend.stream_now, "stream-now")):
@@ -249,6 +250,21 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         self.response.status = 404
         self.assertEqual(await self.backend.fetch_image(GAME, "cover", "v1", 320), "")
 
+    async def test_authenticated_json_is_bounded_while_streaming(self):
+        save_profile(self.backend, "Saved", "saved", 19821, TOKEN)
+        consumed = []
+
+        async def response_chunks(size):
+            for part in (b'{"name":"', b'x' * 40, b'x' * 40, b'"}'):
+                consumed.append(len(part))
+                yield part
+
+        self.response.content.iter_chunked = response_chunks
+        with patch("backend.src.main.MAX_AUTHENTICATED_JSON_BYTES", 64):
+            with self.assertRaisesRegex(RuntimeError, "unexpected reply"):
+                await self.backend.fetch_presets()
+        self.assertEqual(consumed, [9, 40, 40])
+
     async def test_pairing_saves_token_only_after_approval(self):
         request = self.enterContext(patch.object(self.backend, "_request", AsyncMock()))
         started = {"requestId": "abc", "nonce": "22" * 32, "hostName": "GAMING-PC", "hostId": HOST_ID, "apiVersion": 5}
@@ -263,13 +279,13 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.backend.check_pairing())["state"], "pending")
         self.assertEqual(self.backend.get_profiles(), [])
 
-        request.side_effect = [{"state": "approved", "token": TOKEN, "deckId": DECK_ID}]
+        request.side_effect = [{"state": "approved", "token": TOKEN, "deckId": second["deckId"]}]
         result = await self.backend.check_pairing()
         self.assertEqual(result["state"], "approved")
         self.assertNotIn("token", result["profile"])
         self.assertEqual((result["profile"]["name"], result["profile"]["host"]), ("GAMING-PC", "pc"))
         saved = PlayniteBackend(self.backend.runtime_dir).get_active_profile()
-        self.assertEqual((saved.token, saved.host_id, saved.deck_id), (TOKEN, HOST_ID, DECK_ID))
+        self.assertEqual((saved.token, saved.host_id, saved.deck_id), (TOKEN, HOST_ID, second["deckId"]))
         self.assertNotIn("deckId", result["profile"])
         self.assertEqual((await self.backend.check_pairing())["state"], "none")
 
@@ -399,8 +415,10 @@ class FakePC:
             if hashlib.sha256(body["nonce"].encode()).hexdigest() != self.pairing["commitment"]:
                 return 400, {"error": "The codes do not belong together"}
             self.pairing["code"] = pairing_code("ABC", body["nonce"], "22" * 32, self.fingerprint)
+            self.pairing["deck_id"] = body["deckId"]
             return 200, {}
         if path == "/pair/status":
+            self.deck_id = self.pairing["deck_id"]
             return 200, {"state": "approved", "token": self.token, "deckId": self.deck_id}
         if path == "/pair/cancel":
             return 200, {}
@@ -585,6 +603,7 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
         self.backend = PlayniteBackend(self.directory)
         self.assertEqual(self.backend.get_active_profile().id, saved.id)
         self.assertFalse(self.backend.get_profiles()[0]["secure"])
+        self.assertEqual(json.loads(self.backend.profiles_file.read_text())["profiles"][0]["token"], "")
         with self.assertRaisesRegex(RuntimeError, "Pair with PC again"):
             await self.backend.fetch_status()
         self.assertEqual(pc.seen, b"")
@@ -596,7 +615,18 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.backend.get_saved_filters(), [kept])
         self.assertEqual(self.backend.get_stream_settings()["fps"], 90)
         reloaded = PlayniteBackend(self.directory).get_active_profile()
-        self.assertEqual((reloaded.token, reloaded.fingerprint, reloaded.deck_id), (TOKEN, pc.fingerprint, DECK_ID))
+        self.assertEqual((reloaded.token, reloaded.fingerprint, reloaded.deck_id), (TOKEN, pc.fingerprint, pc.deck_id))
+
+    async def test_pairing_retry_after_reload_reuses_the_id_for_only_that_pc(self):
+        pc = await self.pc(CERTIFICATE)
+        await self.backend.start_pairing("127.0.0.1", pc.port)
+        expected = pc.pairing["deck_id"]
+        self.backend = PlayniteBackend(self.directory)
+        await self.backend.start_pairing("127.0.0.1", pc.port)
+        self.assertEqual(pc.pairing["deck_id"], expected)
+        await self.backend.check_pairing()
+        self.assertEqual(self.backend.get_active_profile().deck_id, expected)
+        self.assertNotEqual(self.backend._pairing_deck_id(OTHER_ID), expected)
 
     async def test_a_sleeping_pc_is_searched_for_once_and_can_be_woken(self):
         saved = self.save(await self.closed_port(), host_id=HOST_ID)
@@ -648,7 +678,8 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
         pc.answer = lambda *arguments: (200, {"hostId": HOST_ID, "proof": "x" * 100000})
         with self.assertRaisesRegex(RuntimeError, "unexpected reply"):
             await self.backend.start_pairing("127.0.0.1", pc.port)
-        self.assertIsNone(await self.backend._prove(self.save(pc.port), "127.0.0.1", pc.port))
+        with self.assertRaisesRegex(RuntimeError, "unexpected reply"):
+            await self.backend._identify(self.save(pc.port))
 
 
 class TestDelete(unittest.IsolatedAsyncioTestCase):

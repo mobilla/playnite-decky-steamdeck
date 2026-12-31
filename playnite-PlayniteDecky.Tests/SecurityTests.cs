@@ -39,8 +39,8 @@ namespace PlayniteDeckyExtension.Tests
         public void EachDeckHasItsOwnProtectedCredentialAndRevocationPersists()
         {
             var decks = new PairedDecks(_directory);
-            var first = decks.Register("First Deck");
-            var second = decks.Register("Second Deck");
+            var first = decks.Register(Guid.NewGuid(), "First Deck");
+            var second = decks.Register(Guid.NewGuid(), "Second Deck");
             Assert.That(first.Id, Is.Not.EqualTo(second.Id));
             Assert.That(first.Token, Is.Not.EqualTo(second.Token));
             Assert.That(Handshake.IsHex(first.Token, 64, 64), Is.True);
@@ -71,10 +71,66 @@ namespace PlayniteDeckyExtension.Tests
             Assert.That(JsonConvert.SerializeObject(settings), Does.Not.Contain("BearerToken").And.Not.Contain("old secret"));
             settings.BeginEdit();
             settings.ApiPort = 19823;
-            var paired = decks.Register("Steam Deck");
+            var paired = decks.Register(Guid.NewGuid(), "Steam Deck");
             settings.CancelEdit();
             Assert.That(settings.ApiPort, Is.EqualTo(19822));
             Assert.That(decks.IsAuthorized(paired.Id, paired.Token), Is.True);
+        }
+
+        [Test]
+        public void PairingTheSameDeckRotatesItsTokenWithoutAddingAnotherEntry()
+        {
+            var decks = new PairedDecks(_directory);
+            var id = Guid.Parse(DeckId);
+            var first = decks.Register(id, "Steam Deck");
+            var second = decks.Register(id, "Steam Deck");
+            Assert.That(decks.List(), Has.Length.EqualTo(1));
+            Assert.That(decks.IsAuthorized(first.Id, first.Token), Is.False);
+            Assert.That(decks.IsAuthorized(second.Id, second.Token), Is.True);
+            Assert.That(decks.GetProof(second.Id, DeckNonce, HostId, Fingerprint),
+                Is.EqualTo(Handshake.GetProof(second.Token, second.Id, DeckNonce, HostId, Fingerprint)));
+        }
+
+        [Test]
+        public void ACorruptDeckFileIsBackedUpAndPairingCanResume()
+        {
+            var path = Path.Combine(_directory, "paired-decks.json");
+            File.WriteAllText(path, "[");
+            var decks = new PairedDecks(_directory);
+            Assert.That(decks.List(), Is.Empty);
+            Assert.That(decks.Problem, Is.Not.Null);
+            var backup = Directory.GetFiles(_directory, "paired-decks.json.corrupt-*");
+            Assert.That(backup, Has.Length.EqualTo(1));
+            Assert.That(File.ReadAllText(backup[0]), Is.EqualTo("["));
+            decks.Register(Guid.Parse(DeckId), "Steam Deck");
+            Assert.That(new PairedDecks(_directory).List(), Has.Length.EqualTo(1));
+        }
+
+        [Test]
+        public void AnUnreadableDeckFileIsPreserved()
+        {
+            var path = Path.Combine(_directory, "paired-decks.json");
+            File.WriteAllText(path, "[]");
+            using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var decks = new PairedDecks(_directory);
+                Assert.That(decks.Problem, Is.Not.Null);
+                Assert.Throws<IOException>(() => decks.Register(Guid.Parse(DeckId), "Steam Deck"));
+            }
+            Assert.That(File.ReadAllText(path), Is.EqualTo("[]"));
+        }
+
+        [Test]
+        public void InvalidDeckRowsDoNotHideValidPairings()
+        {
+            var path = Path.Combine(_directory, "paired-decks.json");
+            var decks = new PairedDecks(_directory);
+            var deck = decks.Register(Guid.Parse(DeckId), "Steam Deck");
+            var contents = File.ReadAllText(path);
+            File.WriteAllText(path, "[null,{\"Id\":\"short\"}," + contents.Substring(1));
+            decks = new PairedDecks(_directory);
+            Assert.That(decks.List(), Has.Length.EqualTo(1));
+            Assert.That(decks.IsAuthorized(deck.Id, deck.Token), Is.True);
         }
 
         [TestCase("deny")]
@@ -85,7 +141,7 @@ namespace PlayniteDeckyExtension.Tests
             var now = DateTime.UtcNow;
             var manager = new PairingManager(() => now);
             var request = manager.TryStart("Deck", Handshake.GetCommitment(DeckNonce))!;
-            Assert.That(manager.Confirm(request.RequestId, DeckNonce, Fingerprint), Is.SameAs(request));
+            Assert.That(manager.Confirm(request.RequestId, DeckNonce, Fingerprint, Guid.Parse(DeckId)), Is.SameAs(request));
             Assert.That(request.Code, Has.Length.EqualTo(4));
             Assert.That(manager.TryStart("Other Deck", request.Commitment), Is.Null);
             switch (ending)
@@ -114,11 +170,12 @@ namespace PlayniteDeckyExtension.Tests
         {
             var manager = new PairingManager();
             var request = manager.TryStart("Deck", Handshake.GetCommitment(DeckNonce))!;
-            manager.Confirm(request.RequestId, DeckNonce, Fingerprint);
+            manager.Confirm(request.RequestId, DeckNonce, Fingerprint, Guid.Parse(DeckId));
             manager.Answer(request, true);
             Assert.That(manager.TryStart("Other Deck", request.Commitment), Is.Null);
-            Assert.That(manager.Collect(request.RequestId, out var name), Is.EqualTo(PairingState.Approved));
-            Assert.That(name, Is.EqualTo("Deck"));
+            Assert.That(manager.Collect(request.RequestId, out var approved), Is.EqualTo(PairingState.Approved));
+            Assert.That(approved?.DeviceName, Is.EqualTo("Deck"));
+            Assert.That(approved?.DeckId, Is.EqualTo(Guid.Parse(DeckId)));
             Assert.That(manager.Collect(request.RequestId, out _), Is.EqualTo(PairingState.Expired));
         }
 

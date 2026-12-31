@@ -39,6 +39,8 @@ namespace PlayniteDeckyExtension
         public override void OnApplicationStarted(OnApplicationStartedEventArgs e)
         {
             base.OnApplicationStarted(e);
+            if (_decks.Problem is string problem)
+                PlayniteApi.Notifications.Add(new NotificationMessage("PlayniteDeckyPairedDecks", problem, NotificationType.Error));
             if (_settings.AutoStart) _apiServer.Start();
         }
 

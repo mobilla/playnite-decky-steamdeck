@@ -392,8 +392,10 @@ namespace PlayniteDeckyExtension.Services
 
         private object HandlePairConfirm(JObject body, string fingerprint)
         {
+            if (!Guid.TryParseExact(body.GetValue("deckId")?.ToString(), "D", out var deckId) || deckId == Guid.Empty)
+                throw new ArgumentException("Update the Playnite plugin on your Steam Deck.");
             var session = _pairing.Confirm(
-                body.GetValue("requestId")?.ToString() ?? string.Empty, body.GetValue("nonce")?.ToString() ?? string.Empty, fingerprint)
+                body.GetValue("requestId")?.ToString() ?? string.Empty, body.GetValue("nonce")?.ToString() ?? string.Empty, fingerprint, deckId)
                 ?? throw new ArgumentException("This pairing is not valid anymore. Start again on the Steam Deck.");
 
             _ = _playniteApi.MainView.UIDispatcher.BeginInvoke(new Action(() =>
@@ -417,9 +419,9 @@ namespace PlayniteDeckyExtension.Services
 
         private object HandlePairStatus(HttpListenerRequest request)
         {
-            var state = _pairing.Collect(request.QueryString["requestId"] ?? string.Empty, out var name);
-            if (state != PairingState.Approved) return new { state = state.ToString().ToLowerInvariant() };
-            var deck = _decks.Register(name!);
+            var state = _pairing.Collect(request.QueryString["requestId"] ?? string.Empty, out var approved);
+            if (approved == null) return new { state = state.ToString().ToLowerInvariant() };
+            var deck = _decks.Register(approved.DeckId, approved.DeviceName);
             return new { state = "approved", deckId = deck.Id, token = deck.Token };
         }
 

@@ -56,6 +56,7 @@ namespace PlayniteDeckyExtension.Views
         private void ShowPairedDecks()
         {
             _pairedDecks.Children.Clear();
+            if (_decks.Problem is string problem) _pairedDecks.Children.Add(Note(problem));
             var decks = _decks.List();
             if (decks.Length == 0) _pairedDecks.Children.Add(Note("No Decks paired."));
             foreach (var deck in decks)

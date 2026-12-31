@@ -115,8 +115,8 @@
       },
       "Newtonsoft.Json": {
         "type": "Transitive",
-        "resolved": "13.0.3",
-        "contentHash": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ=="
+        "resolved": "10.0.3",
+        "contentHash": "hSXaFmh7hNCuEoC4XNY5DrRkLDzYHqPx/Ik23R4J86Z7PE/Y6YidhG602dFVdLBRSdG6xp9NabH3dXpcoxWvww=="
       },
       "System.Buffers": {
         "type": "Transitive",
@@ -178,7 +178,7 @@
       "playnitedeckyextension": {
         "type": "Project",
         "dependencies": {
-          "Newtonsoft.Json": "[13.0.3, 13.0.3]",
+          "Newtonsoft.Json": "[10.0.3, 10.0.3]",
           "PlayniteSDK": "[6.16.0, 6.16.0]",
           "System.ValueTuple": "[4.5.0, 4.5.0]"
         }

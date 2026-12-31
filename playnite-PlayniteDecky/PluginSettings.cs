@@ -1,5 +1,4 @@
 using Playnite.SDK;
-using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
@@ -32,8 +31,7 @@ namespace PlayniteDeckyExtension
         internal bool HadLegacyToken { get; private set; }
 
         // Accept the obsolete property only to remove it from the next saved config.
-        [JsonProperty("BearerToken")]
-        private string LegacyBearerToken { set => HadLegacyToken = true; }
+        public string BearerToken { set => HadLegacyToken = true; }
 
         /// <summary>Tells this PC from others, whatever its address is. Not secret, and not something to edit.</summary>
         public string HostId

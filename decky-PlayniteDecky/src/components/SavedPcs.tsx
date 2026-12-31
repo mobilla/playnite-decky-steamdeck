@@ -5,8 +5,8 @@ import { openModal } from "../overlays";
 import { removeProfile } from "../state/connection";
 import { errorMessage } from "./errorMessage";
 
-export default function SavedPcs({ profiles, busy, onConnect, onDeleted }: {
-  profiles: Profile[]; busy: boolean; onConnect: (profile: Profile) => void; onDeleted: () => void;
+export default function SavedPcs({ profiles, busy, onConnect, onPair, onDeleted }: {
+  profiles: Profile[]; busy: boolean; onConnect: (profile: Profile) => void; onPair: (profile: Profile) => void; onDeleted: () => void;
 }) {
   const [error, setError] = useState("");
 
@@ -25,11 +25,13 @@ export default function SavedPcs({ profiles, busy, onConnect, onDeleted }: {
       {profiles.map(profile => (
         <PanelSectionRow key={profile.id}>
           <Focusable className="pnd-saved-pc" flow-children="row">
-            <DialogButton className="pnd-saved-connect" disabled={busy} onClick={() => onConnect(profile)}>
+            <DialogButton className="pnd-saved-connect" disabled={busy} onClick={() => profile.secure ? onConnect(profile) : onPair(profile)}>
               {profile.name}
               <span className="pnd-note">{profile.secure ? profile.host : `${profile.host} · Pair again`}</span>
             </DialogButton>
-            <DialogButton className="pnd-saved-delete" disabled={busy} aria-label={`Delete ${profile.name}`}
+            {profile.secure && <DialogButton className="pnd-saved-action" disabled={busy} aria-label={`Pair with ${profile.name} again`}
+              onClick={() => onPair(profile)}>Pair again</DialogButton>}
+            <DialogButton className="pnd-saved-action" disabled={busy} aria-label={`Delete ${profile.name}`}
               onClick={() => confirmDelete(profile)}>
               Delete
             </DialogButton>

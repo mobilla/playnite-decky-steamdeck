@@ -112,9 +112,8 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
     <>
       {profiles.length > 0 && (
         <SavedPcs profiles={profiles} busy={busy} onDeleted={() => setError("")}
-          onConnect={profile => void (profile.secure
-            ? run(async () => onConnected(await connectSavedProfile(profile.id)))
-            : pair(profile.host, profile.port))} />
+          onConnect={profile => void run(async () => onConnected(await connectSavedProfile(profile.id)))}
+          onPair={profile => void pair(profile.host, profile.port)} />
       )}
       <PanelSection title="PCs on this network" spinner={searching}>
         {found.map(pc => (

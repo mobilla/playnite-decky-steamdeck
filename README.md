@@ -127,7 +127,7 @@ The interface uses Steam's own controls, so it works with the D-pad. Selecting a
 
 The Deck uses HTTPS for the Playnite API, UDP port 19821 to find PCs, and Wake-on-LAN when you ask to wake a saved PC. Windows setup limits incoming API and discovery traffic to the local subnet on Private networks. The Playnite extension talks to Sunshine on Windows loopback. Moonlight, Sunshine and Apollo are installed separately.
 
-The pairing number covers the HTTPS certificate. After approval, the Deck pins that certificate and accepts only the pinned certificate on later requests. Pair again if the certificate changes. Windows protects per-Deck tokens and the Sunshine password with DPAPI for the Windows account running Playnite. The Deck stores its token, identifier and certificate fingerprint in the Decky plugin's local profile file. In Playnite, **Paired Decks → Revoke** immediately removes that Deck's access. Pair it again to restore access.
+The pairing number covers the HTTPS certificate. After approval, the Deck pins that certificate and accepts only the pinned certificate on later requests. Windows protects per-Deck tokens and the Sunshine password with DPAPI for the Windows account running Playnite. The Deck stores its token, identifier and certificate fingerprint in the Decky plugin's local profile file. In Playnite, **Paired Decks → Revoke** immediately removes that Deck's access. Use **Pair again** beside the saved PC after a revocation or certificate change. A new approval replaces the previous token for that Deck and keeps its saved settings.
 
 **Set up Windows** is the action that requests Windows administrator access. See [Windows installation](#install-on-windows) for the changes and the `-Remove` option, and [Verify a release download](#verify-a-release-download) for package and script verification.
 
@@ -196,7 +196,7 @@ API version 5 uses the `/api/v1` prefix over HTTPS. All routes except `/pair/*` 
 
 Discovery is a UDP broadcast to port 19821. The PC answers only senders on its own subnet, with its name, ID and HTTPS API port.
 
-Pairing uses `POST /pair/request`, `POST /pair/confirm`, `GET /pair/status`, and `POST /pair/cancel`. Each side adds a random value, and the Deck commits to its own before it sees the PC's. One request can wait at a time. A confirmed request expires after two minutes, and denial, expiry or cancellation starts a 30-second cooldown. A Deck receives its ID and token once after approval. Public request bodies are limited to 1 KiB, and authenticated request bodies to 64 KiB.
+Pairing uses `POST /pair/request`, `POST /pair/confirm`, `GET /pair/status`, and `POST /pair/cancel`. Each side adds a random value, and the Deck commits to its own before it sees the PC's. One request can wait at a time. A confirmed request expires after two minutes, and denial, expiry or cancellation starts a 30-second cooldown. The Deck confirms with an ID specific to that PC and receives its token once after approval. Public request bodies are limited to 1 KiB and authenticated request bodies to 64 KiB. The Deck caps public JSON replies at 16 KiB and authenticated JSON replies at 16 MiB.
 
 Without a sort parameter, a preset's own order applies, then the name. Hidden games are listed only if the preset or filter asks for them. The filter request combines its conditions with AND.
 
