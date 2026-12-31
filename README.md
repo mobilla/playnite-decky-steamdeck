@@ -22,6 +22,21 @@ This type-checks, tests, and builds both plugins, then writes to `release/`:
 - `playnite-decky.zip` for Decky Loader
 - `setup-windows.ps1`, the same Windows setup that the extension's settings can run
 
+## Verify a release download
+
+Download the package and `SHA256SUMS.txt` from the [same GitHub release](https://github.com/mobilla/playnite-decky-steamdeck/releases). Compare the appropriate line with the SHA-256 printed by PowerShell. Use the same checks for the Decky zip or the standalone setup script by substituting its filename.
+
+```powershell
+Get-FileHash .\PlayniteDeckyExtension.pext -Algorithm SHA256
+gh attestation verify .\PlayniteDeckyExtension.pext --repo mobilla/playnite-decky-steamdeck
+```
+
+The attestation verifies the package's GitHub build provenance. Playnite's automatic updater uses the installer manifest and does not consult these checksums.
+
+For maintainers, update the packaged versions on `main` before tagging. The release build accepts `vX.Y.Z` and `vX.Y.Z-rcN`. A release candidate skips the installer manifest job. For a stable release, open a PR from `release/vX.Y.Z` after the manifest job verifies and pushes the branch. Merging that PR makes the version available through the manifest. The **Release** workflow also accepts an already published stable tag for a manifest dry run on `main`.
+
+If publishing fails after creating a draft, remove the leftover draft before retrying. Once an immutable release is published, use a new version for a correction.
+
 ## Install on Windows
 
 1. Open `PlayniteDeckyExtension.pext`, confirm the install, and restart Playnite.
