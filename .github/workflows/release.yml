@@ -51,12 +51,14 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: ./.github/scripts/pack-playnite.ps1 -Tag $env:TAG
       - name: Package Decky and write checksums
+        env:
+          TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          python .github/scripts/pack-decky.py
+          python .github/scripts/pack-decky.py --tag "$TAG"
           cp setup-windows.ps1 release/
           cd release
-          sha256sum PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 > SHA256SUMS.txt
+          sha256sum --binary PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 > SHA256SUMS.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-packages
@@ -96,7 +98,7 @@ jobs:
           for file in PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 SHA256SUMS.txt; do
             [[ -f "$file" && ! -L "$file" && -s "$file" ]]
           done
-          sha256sum PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 | diff -u SHA256SUMS.txt -
+          sha256sum --binary PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 | diff -u SHA256SUMS.txt -
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-checksums: packages/SHA256SUMS.txt
