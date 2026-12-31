@@ -82,8 +82,44 @@ namespace PlayniteDeckyExtension.Views
 
         private void InitializeComponent()
         {
-            var root = new StackPanel { Margin = new Thickness(10) };
+            var tabs = new TabControl();
+            tabs.Items.Add(SettingsTab("Connection", ConnectionSettings()));
+            tabs.Items.Add(SettingsTab("Authentication", AuthenticationSettings()));
+            tabs.Items.Add(SettingsTab("Streaming", StreamingSettings()));
+            tabs.Items.Add(SettingsTab("Diagnostics", new StackPanel
+            {
+                Children =
+                {
+                    Note("Copies the monitors, Sunshine's display settings and the latest launches. It holds the names of your games, " +
+                        "but no passwords or tokens."),
+                    ActionButton("Copy diagnostics", async () =>
+                    {
+                        Clipboard.SetText(await Task.Run(_server.CreateDiagnostics));
+                        return "Copied.";
+                    })
+                }
+            }));
+            tabs.SelectedIndex = 0;
+            Content = tabs;
+        }
 
+        private TabItem SettingsTab(string header, StackPanel panel)
+        {
+            // The tab presenter detaches inactive panels. Keep their bindings on the same settings instance.
+            panel.DataContext = _settings;
+            panel.Margin = new Thickness(10);
+            return new TabItem
+            {
+                Header = header,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            };
+        }
+
+        private StackPanel ConnectionSettings()
+        {
+            var root = new StackPanel();
             root.Children.Add(Heading("This PC (enter one of these on the Steam Deck)"));
             var addresses = HostInfo.Addresses();
             root.Children.Add(Row("Name:", ReadOnlyText(HostInfo.Name)));
@@ -112,8 +148,12 @@ namespace PlayniteDeckyExtension.Views
             root.Children.Add(ScriptLink());
             _setupActions.Children.Add(Row("", ActionButton("Set up Windows", () => WithPort(_server.SetUpWindows))));
             root.Children.Add(_setupActions);
+            return root;
+        }
 
-            root.Children.Add(Heading("Streaming with Sunshine"));
+        private StackPanel StreamingSettings()
+        {
+            var root = new StackPanel();
             root.Children.Add(Row("Stream the game's monitor:", BoundCheck(nameof(PluginSettings.MatchMonitor))));
             root.Children.Add(Note("Sunshine streams one monitor and changes it only by restarting. If a game opens on another monitor, " +
                 "the extension saves that monitor in Sunshine's settings and restarts Sunshine before the stream starts. " +
@@ -126,25 +166,19 @@ namespace PlayniteDeckyExtension.Views
             root.Children.Add(Row("", TestButton()));
             root.Children.Add(Row("Sunshine application:", BoundText(nameof(PluginSettings.StreamApp), 200)));
             root.Children.Add(Row("Wait for a game window (s):", BoundText(nameof(PluginSettings.WindowTimeout), 80)));
+            return root;
+        }
 
-            root.Children.Add(Heading("Authentication"));
+        private StackPanel AuthenticationSettings()
+        {
+            var root = new StackPanel();
             var token = BoundText(nameof(PluginSettings.BearerToken), 300);
             token.IsReadOnly = true;
             root.Children.Add(Row("Bearer token:", token));
             var regenerate = new Button { Content = "Regenerate token" };
             regenerate.Click += (s, e) => _settings.BearerToken = Guid.NewGuid().ToString("N");
             root.Children.Add(Row("", regenerate));
-
-            root.Children.Add(Heading("Troubleshooting"));
-            root.Children.Add(Note("Copies the monitors, Sunshine's display settings and the latest launches. It holds the names of your games, " +
-                "but no passwords or tokens."));
-            root.Children.Add(Row("", ActionButton("Copy diagnostics", async () =>
-            {
-                Clipboard.SetText(await Task.Run(_server.CreateDiagnostics));
-                return "Copied.";
-            })));
-
-            Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            return root;
         }
 
         /// <summary>Opens the installed script, so that what the user reads is what runs.</summary>

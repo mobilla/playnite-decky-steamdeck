@@ -25,7 +25,7 @@ This type-checks, tests, and builds both plugins, then writes to `release/`:
 ## Install on Windows
 
 1. Open `PlayniteDeckyExtension.pext`, confirm the install, and restart Playnite.
-2. Open the extension's settings in Playnite, select **Set up Windows**, and accept the administrator prompt. This is needed once for each port. It:
+2. Open the extension's **Connection** tab in Playnite, select **Set up Windows**, and accept the administrator prompt. This is needed once for each port. It:
    - creates a certificate for this PC and binds it to the port, so the connection is encrypted
    - reserves the listener URL for your account, because Playnite runs without administrator rights
    - allows inbound TCP 19821, and UDP 19821 for discovery, from the local subnet on private networks
@@ -46,7 +46,7 @@ If you used an earlier version, update the plugin on both devices and select **S
 
 ### Stream the monitor the game is on
 
-Streaming needs [Sunshine](https://github.com/LizardByte/Sunshine) on the PC. To let the extension choose the monitor, open its settings in Playnite, enter the user name and password of Sunshine's web page, and select **Test connection**. The password is encrypted for your Windows account.
+Streaming needs [Sunshine](https://github.com/LizardByte/Sunshine) on the PC. To let the extension choose the monitor, open the **Streaming** tab in the extension's settings, enter the user name and password of Sunshine's web page, and select **Test connection**. The password is encrypted for your Windows account.
 
 Sunshine reads its monitor setting only when it starts. If a game opens on a different monitor than the last one, the extension changes `output_name` and restarts Sunshine before the stream begins, which takes a few seconds. It never does this during a stream. Without the user name and password, games still stream, from whichever monitor Sunshine is set to.
 
@@ -104,7 +104,7 @@ After a request from the Deck, the extension keeps the PC from going to sleep fo
 
 ### If something goes wrong
 
-**Copy diagnostics** in the extension's settings in Playnite copies the monitors, Sunshine's display settings, and what happened during the latest launches. **Save diagnostics** in the Deck's panel writes the same with the Deck's part to `playnite-decky-diagnostics.txt` in its home folder. Neither holds passwords, tokens or network addresses, but both name your games and their programs.
+**Copy diagnostics** on the **Diagnostics** tab in Playnite copies the monitors, Sunshine's display settings, and what happened during the latest launches. **Save diagnostics** in the Deck's panel writes the same with the Deck's part to `playnite-decky-diagnostics.txt` in its home folder. Neither holds passwords, tokens or network addresses, but both name your games and their programs.
 
 The interface uses Steam's own controls, so it works with the D-pad. Selecting a text field opens the Steam keyboard.
 
