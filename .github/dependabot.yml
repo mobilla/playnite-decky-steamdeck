@@ -12,6 +12,9 @@ updates:
       - /playnite-PlayniteDecky
     schedule:
       interval: monthly
+    # Playnite 10 loads its own strong-named Newtonsoft.Json assembly.
+    ignore:
+      - dependency-name: Newtonsoft.Json
     groups:
       nuget:
         patterns: ["*"]

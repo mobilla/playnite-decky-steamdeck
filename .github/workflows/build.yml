@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   package:
-    name: Build and test Deck and PC
+    name: Package plugins and test Decky
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -35,3 +35,36 @@ jobs:
           name: playnite-decky
           path: release/
           if-no-files-found: error
+
+  toolbox-package:
+    name: Test Toolbox package on Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: 8.0.x
+      - name: Pack and load the Playnite extension
+        run: |
+          $project = 'playnite-PlayniteDecky/PlayniteDeckyExtension.csproj'
+          dotnet restore $project --locked-mode
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build $project -c Release --no-restore
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Select-String '^Version: ([0-9.]+)$' 'playnite-PlayniteDecky/extension.yaml').Matches[0].Groups[1].Value
+          ./.github/scripts/pack-playnite.ps1 -Tag "v$version-rc1"
+          ./.github/scripts/test-installer-manifest.ps1
+
+  required:
+    name: Build and test Deck and PC
+    needs: [package, toolbox-package]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Decky tests and Playnite packaging
+        env:
+          PACKAGE_RESULT: ${{ needs.package.result }}
+          TOOLBOX_RESULT: ${{ needs.toolbox-package.result }}
+        run: test "$PACKAGE_RESULT" = success && test "$TOOLBOX_RESULT" = success

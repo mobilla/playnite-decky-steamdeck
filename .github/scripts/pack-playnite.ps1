@@ -6,8 +6,9 @@ if ($Tag -cnotmatch '^v(\d+\.\d+\.\d+)(-rc[1-9]\d*)?$') {
 }
 $version = $Matches[1]
 $toolbox = & "$PSScriptRoot/get-toolbox.ps1"
-$staging = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'playnite-package')
-$output = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'playnite-toolbox-output')
+$work = (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N')))).FullName
+$staging = New-Item -ItemType Directory (Join-Path $work 'playnite-package')
+$output = New-Item -ItemType Directory (Join-Path $work 'playnite-toolbox-output')
 $release = (New-Item -ItemType Directory -Force release).FullName
 # Toolbox excludes framework and Playnite-provided assemblies, including Newtonsoft.Json and System.ValueTuple.
 $files = @('extension.yaml', 'PlayniteDeckyExtension.dll', 'setup-windows.ps1')
@@ -34,3 +35,9 @@ try {
 } finally {
     $zip.Dispose()
 }
+
+Copy-Item -LiteralPath $package -Destination $work
+$windowsPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
+& $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot/test-playnite-package.ps1" `
+    -Package (Join-Path $work 'PlayniteDeckyExtension.pext') -Playnite (Split-Path $toolbox) -Version $version
+if ($LASTEXITCODE -ne 0) { throw 'The packaged extension could not load with the Playnite assemblies.' }

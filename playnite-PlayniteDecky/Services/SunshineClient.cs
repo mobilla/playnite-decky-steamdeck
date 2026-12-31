@@ -314,8 +314,7 @@ namespace PlayniteDeckyExtension.Services
         internal static JObject ParseConfig(string json)
         {
             // Json.NET would otherwise rewrite values that look like dates.
-            using (var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None })
-                return JObject.Load(reader);
+            return JsonInput.ReadObject(json, DateParseHandling.None);
         }
 
         private JObject ReadConfig() => Send("GET", "/api/config", null, 4000, ReadStatus);
