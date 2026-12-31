@@ -33,6 +33,11 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 8.0.x
+      - name: Prepare changelog notes
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: python .github/scripts/release-metadata.py notes --tag "$TAG" --output release/release-notes.md
       - name: Test and build Decky
         working-directory: decky-PlayniteDecky
         shell: bash
@@ -93,9 +98,9 @@ jobs:
         working-directory: packages
         shell: bash
         run: |
-          diff -u <(printf '%s\n' PlayniteDeckyExtension.pext SHA256SUMS.txt playnite-decky.zip setup-windows.ps1) \
+          diff -u <(printf '%s\n' PlayniteDeckyExtension.pext SHA256SUMS.txt playnite-decky.zip release-notes.md setup-windows.ps1) \
             <(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
-          for file in PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 SHA256SUMS.txt; do
+          for file in PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 SHA256SUMS.txt release-notes.md; do
             [[ -f "$file" && ! -L "$file" && -s "$file" ]]
           done
           sha256sum --binary PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 | diff -u SHA256SUMS.txt -
@@ -108,9 +113,8 @@ jobs:
         run: |
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-rc* ]]; then flags+=(--prerelease); fi
-          printf 'Playnite Decky %s. See SHA256SUMS.txt to verify your download.\n' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           gh release create "$GITHUB_REF_NAME" PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1 SHA256SUMS.txt \
-            --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" "${flags[@]}"
+            --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file release-notes.md "${flags[@]}"
 
   manifest:
     needs: publish

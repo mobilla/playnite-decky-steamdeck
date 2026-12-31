@@ -33,7 +33,17 @@ gh attestation verify .\PlayniteDeckyExtension.pext --repo mobilla/playnite-deck
 
 The attestation verifies the package's GitHub build provenance. Playnite's automatic updater uses the installer manifest and does not consult these checksums.
 
-For maintainers, update the packaged versions on `main` before tagging. The release build accepts `vX.Y.Z` and `vX.Y.Z-rcN`. A release candidate skips the installer manifest job. For a stable release, open a PR from `release/vX.Y.Z` after the manifest job verifies and pushes the branch. Merging that PR makes the version available through the manifest. The **Release** workflow also accepts an already published stable tag for a manifest dry run on `main`.
+## Prepare a release
+
+Write release notes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). To prepare the next version, run this before opening the version-bump PR.
+
+```sh
+python .github/scripts/release-metadata.py prepare 1.1.0
+```
+
+The command moves those notes into `## 1.1.0` and updates both the Playnite and Decky package versions. Merge the version-bump PR into `main`, then tag the merged commit with `v1.1.0-rc1` for a candidate or `v1.1.0` for stable. The workflow checks both package versions against the tag and publishes that version's changelog section as the GitHub release notes. Both tags use the same changelog heading.
+
+A release candidate skips the installer manifest job. For a stable release, open a PR from `release/vX.Y.Z` after the manifest job verifies and pushes the branch. Merging that PR makes the version available through the manifest. The **Release** workflow also accepts an already published stable tag for a manifest dry run on `main`.
 
 If publishing fails after creating a draft, remove the leftover draft before retrying. Once an immutable release is published, use a new version for a correction.
 
