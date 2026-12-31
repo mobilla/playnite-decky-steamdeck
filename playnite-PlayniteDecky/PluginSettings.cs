@@ -1,4 +1,5 @@
 using Playnite.SDK;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
@@ -9,7 +10,6 @@ namespace PlayniteDeckyExtension
     public class PluginSettings : ObservableObject, ISettings
     {
         private int _apiPort = 19821;
-        private string _bearerToken = Guid.NewGuid().ToString("N");
         private string _hostId = string.Empty;
         private bool _autoStart = true;
         private bool _matchMonitor = true;
@@ -29,11 +29,11 @@ namespace PlayniteDeckyExtension
             set => SetValue(ref _apiPort, value);
         }
 
-        public string BearerToken
-        {
-            get => _bearerToken;
-            set => SetValue(ref _bearerToken, value);
-        }
+        internal bool HadLegacyToken { get; private set; }
+
+        // Accept the obsolete property only to remove it from the next saved config.
+        [JsonProperty("BearerToken")]
+        private string LegacyBearerToken { set => HadLegacyToken = true; }
 
         /// <summary>Tells this PC from others, whatever its address is. Not secret, and not something to edit.</summary>
         public string HostId
@@ -140,7 +140,6 @@ namespace PlayniteDeckyExtension
         private void CopyFrom(PluginSettings other)
         {
             ApiPort = other.ApiPort;
-            BearerToken = other.BearerToken;
             AutoStart = other.AutoStart;
             MatchMonitor = other.MatchMonitor;
             SunshineUser = other.SunshineUser;
@@ -157,7 +156,6 @@ namespace PlayniteDeckyExtension
             if (SunshinePort < 2 || SunshinePort > 65535) errors.Add("Sunshine web port must be between 2 and 65535.");
             if (WindowTimeout < 5 || WindowTimeout > 600) errors.Add("The wait for a game's window must be between 5 and 600 seconds.");
             if (string.IsNullOrWhiteSpace(StreamApp)) errors.Add("Enter the name of a Sunshine application, such as Desktop.");
-            if (string.IsNullOrWhiteSpace(BearerToken)) errors.Add("Generate a bearer token before saving.");
             return errors.Count == 0;
         }
     }

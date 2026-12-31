@@ -27,7 +27,7 @@ export default function SavedPcs({ profiles, busy, onConnect, onDeleted }: {
           <Focusable className="pnd-saved-pc" flow-children="row">
             <DialogButton className="pnd-saved-connect" disabled={busy} onClick={() => onConnect(profile)}>
               {profile.name}
-              <span className="pnd-note">{profile.host}</span>
+              <span className="pnd-note">{profile.secure ? profile.host : `${profile.host} · Pair again`}</span>
             </DialogButton>
             <DialogButton className="pnd-saved-delete" disabled={busy} aria-label={`Delete ${profile.name}`}
               onClick={() => confirmDelete(profile)}>

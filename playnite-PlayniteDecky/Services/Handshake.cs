@@ -11,7 +11,7 @@ namespace PlayniteDeckyExtension.Services
     /// </summary>
     internal static class Handshake
     {
-        /// <param name="fingerprint">SHA-256 of the server certificate, or empty over plain HTTP.</param>
+        /// <param name="fingerprint">SHA-256 of the server certificate.</param>
         public static string GetCode(string requestId, string deckNonce, string pcNonce, string fingerprint)
         {
             var hash = Hash(Encoding.UTF8.GetBytes($"playnite-decky:pair:1\n{requestId}\n{deckNonce}\n{pcNonce}\n{fingerprint}"));
@@ -20,10 +20,10 @@ namespace PlayniteDeckyExtension.Services
         }
 
         /// <summary>Shows that this PC knows the token, without giving it away.</summary>
-        public static string GetProof(string token, string nonce, string hostId, string fingerprint)
+        public static string GetProof(string token, string deckId, string nonce, string hostId, string fingerprint)
         {
             using (var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(token)))
-                return ToHex(hmac.ComputeHash(Encoding.UTF8.GetBytes($"playnite-decky:identify:1\n{nonce}\n{hostId}\n{fingerprint}")));
+                return ToHex(hmac.ComputeHash(Encoding.UTF8.GetBytes($"playnite-decky:identify:2\n{deckId}\n{nonce}\n{hostId}\n{fingerprint}")));
         }
 
         public static string GetCommitment(string nonce) => GetFingerprint(Encoding.UTF8.GetBytes(nonce));

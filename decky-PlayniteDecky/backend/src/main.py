@@ -25,7 +25,7 @@ logger = logging.getLogger("playnite_decky.backend")
 DISCOVERY_PORT = 19821
 DISCOVERY_PROBE = b"playnite-decky:discover:1"
 
-API_VERSION = 4
+API_VERSION = 5
 UPDATE_MESSAGE = "Update the Playnite extension on your PC, then restart Playnite"
 MOONLIGHT_APP = "com.moonlight_stream.Moonlight"
 FLATPAK = "/usr/bin/flatpak"
@@ -51,7 +51,6 @@ STREAM_ARGUMENTS = re.compile(
 MAX_ANONYMOUS_BYTES = 16 * 1024
 MAX_CANDIDATES = 8
 # How long a PC on plain http counts as the right one. After that its address could belong to another device.
-PROOF_SECONDS = 60
 
 
 class AddressError(RuntimeError):
@@ -395,7 +394,7 @@ def _parse_discovery_reply(data: bytes, address: str) -> Optional[Dict[str, Any]
             return None
     except (UnicodeDecodeError, ValueError, KeyError, TypeError):
         return None
-    if not isinstance(name, str) or type(port) is not int or not 1 <= port <= 65535 or type(use_ssl) is not bool:
+    if not isinstance(name, str) or type(port) is not int or not 1 <= port <= 65535 or use_ssl is not True:
         return None
     # An older extension sends no hostId. It is still listed, so that pairing with it can say to update.
     return {"name": name[:40] or address, "host": address, "port": port, "use_ssl": use_ssl,
@@ -413,8 +412,8 @@ def pairing_code(request_id: str, deck_nonce: str, pc_nonce: str, fingerprint: s
     return f"{int.from_bytes(hashlib.sha256(message.encode('utf-8')).digest()[:4], 'big') % 10000:04d}"
 
 
-def identity_proof(token: str, nonce: str, host_id: str, fingerprint: str) -> str:
-    message = f"playnite-decky:identify:1\n{nonce}\n{host_id}\n{fingerprint}"
+def identity_proof(token: str, deck_id: str, nonce: str, host_id: str, fingerprint: str) -> str:
+    message = f"playnite-decky:identify:2\n{deck_id}\n{nonce}\n{host_id}\n{fingerprint}"
     return hmac.new(token.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -434,11 +433,11 @@ async def read_fingerprint(host: str, port: int, timeout: float = 2) -> str:
     except TimeoutError as error:
         raise AddressError(f"Connection to {host}:{port} timed out", "silent") from error
     except ssl.SSLError as error:
-        raise AddressError(f"{host}:{port} does not offer a secure connection", "insecure") from error
+        raise AddressError(f"{host}:{port} does not offer HTTPS. Select Set up Windows in the Playnite extension settings", "insecure") from error
     except (OSError, ValueError) as error:
         raise AddressError(f"Could not reach {host}:{port}. {error}", "silent") from error
     if not certificate:
-        raise AddressError(f"{host}:{port} does not offer a secure connection", "insecure")
+        raise AddressError(f"{host}:{port} does not offer HTTPS. Select Set up Windows in the Playnite extension settings", "insecure")
     return hashlib.sha256(certificate).hexdigest()
 
 
@@ -446,17 +445,19 @@ class Profile:
     """A saved PC. Never changed in place, so that a slow request can tell that its PC was changed or deleted meanwhile."""
 
     def __init__(self, id: str, name: str, host: str, port: int, token: str, use_ssl: bool = False,
-                 host_id: str = "", fingerprint: str = ""):
+                 host_id: str = "", fingerprint: str = "", deck_id: str = ""):
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("Port must be between 1 and 65535")
         self.id = id
         self.name = name
         self.host = host
         self.port = port
         self.token = token
-        # A PC with a known certificate is never spoken to without it.
-        self.use_ssl = use_ssl or bool(fingerprint)
+        # Keep the old transport flag for migration. All actual request URLs use HTTPS.
+        self.use_ssl = use_ssl is True
         self.host_id = host_id
         self.fingerprint = fingerprint
-        scheme = "https" if self.use_ssl else "http"
+        self.deck_id = deck_id
         if ":" in host:
             address = host[1:-1] if host.startswith("[") and host.endswith("]") else host
             authority = f"[{IPv6Address(address)}]"
@@ -464,16 +465,29 @@ class Profile:
             authority = host
         else:
             raise ValueError("Enter an IP address or hostname without a URL or port")
-        self.base_url = f"{scheme}://{authority}:{port}/api/v1"
+        self.base_url = f"https://{authority}:{port}/api/v1"
 
-    def headers(self) -> Dict[str, str]:
+    @property
+    def is_pinned(self) -> bool:
+        return self.use_ssl and bool(HEX_256.fullmatch(self.fingerprint))
+
+    @property
+    def is_paired(self) -> bool:
+        return self.is_pinned and bool(self.deck_id and self.token)
+
+    def require_paired(self):
+        if not self.is_paired:
+            raise AddressError(f"Pair with {self.name} again to use this saved PC.", "refused")
+
+    def headers(self, public: bool = False) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
-        if self.token:
+        if not public and self.is_paired:
             headers["Authorization"] = f"Bearer {self.token}"
+            headers["X-Playnite-Deck-Id"] = self.deck_id
         return headers
 
     def changed(self, **changes) -> "Profile":
-        names = ("id", "name", "host", "port", "token", "use_ssl", "host_id", "fingerprint")
+        names = ("id", "name", "host", "port", "token", "use_ssl", "host_id", "fingerprint", "deck_id")
         return Profile(**{**{name: getattr(self, name) for name in names}, **changes})
 
     @property
@@ -502,7 +516,6 @@ class PlayniteBackend:
         self.unreachable = False
         self._searches: Dict[Profile, asyncio.Task] = {}
         # Until when a PC without a pinned certificate counts as the right one, by address and token.
-        self._proofs: Dict[Tuple[str, str], float] = {}
         self._stream_host = ""
         self.images = ImageCache(self.runtime_dir / "covers")
         self._load_profiles()
@@ -518,15 +531,16 @@ class PlayniteBackend:
                             name=p["name"],
                             host=p["host"],
                             port=p["port"],
-                            token=p["token"],
+                            token=p.get("token", ""),
                             use_ssl=p.get("use_ssl", False),
                             host_id=clean_host_id(p.get("host_id")),
-                            fingerprint=self._saved_fingerprint(p)
+                            fingerprint=self._saved_fingerprint(p),
+                            deck_id=clean_host_id(p.get("deck_id"))
                         )
                     except (KeyError, TypeError, ValueError):
                         logger.warning("Skipping an invalid saved Playnite profile")
                         continue
-                    self.profiles[profile.id] = profile
+                    self.profiles[profile.id] = profile if profile.is_paired else profile.changed(token="")
                 self.active_profile_id = data.get("active_profile_id")
             except Exception as e:
                 logger.error(f"Failed to load profiles: {e}")
@@ -546,7 +560,8 @@ class PlayniteBackend:
                     "name": p.name,
                     "host": p.host,
                     "port": p.port,
-                    "token": p.token,
+                    "token": p.token if p.is_paired else "",
+                    "deck_id": p.deck_id,
                     "use_ssl": p.use_ssl,
                     "host_id": p.host_id,
                     "fingerprint": p.fingerprint
@@ -565,53 +580,17 @@ class PlayniteBackend:
             return self.profiles[self.active_profile_id]
         return None
 
-    def add_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool = False) -> Profile:
-        profile = Profile(str(uuid4()), name, host, port, token, use_ssl)
-        self._save_profiles({**self.profiles, profile.id: profile}, profile.id)
-        return profile
-
     def set_active_profile(self, profile_id: str):
         if profile_id not in self.profiles:
             raise ValueError("Saved profile was not found")
         if profile_id != self.active_profile_id:
             self._save_profiles(self.profiles, profile_id)
 
-    async def connect_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool) -> Dict[str, Any]:
-        token = token.strip()
-        if not token:
-            raise ValueError("Token is required")
-        profile = self._new_profile(name, host, port, token, use_ssl)
-        # Typing the address again must not undo a secure connection.
-        if any(saved.fingerprint and saved.address == profile.address for saved in self.profiles.values()):
-            profile = profile.changed(use_ssl=True)
-        try:
-            if profile.use_ssl:
-                profile = await self._first_contact(profile)
-            try:
-                profile = await self._identify(profile)
-            except AddressError:
-                secure = None if profile.use_ssl else await self._prove(profile, profile.host, profile.port, True)
-                if not secure:
-                    raise
-                profile = secure
-            # Before the token is sent, which over http anyone could read.
-            saved = self._find_saved(profile)
-            if saved and saved.fingerprint and not profile.fingerprint:
-                raise RuntimeError("This PC was saved with a secure connection. Pair with it again to change that.")
-            await self._check_status(profile)
-        except AddressError as error:
-            if error.reason == "refused":
-                raise RuntimeError("This PC does not accept that token. Check the token and the address, or pair instead.") from error
-            raise
-        return self._remember(profile)
-
-    def _new_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool) -> Profile:
+    def _pairing_profile(self, host: str, port: int) -> Profile:
         host = host.strip().lower()
         if not host:
             raise ValueError("Host is required")
-        if type(port) is not int or not 1 <= port <= 65535:
-            raise ValueError("Port must be between 1 and 65535")
-        return Profile(str(uuid4()), name.strip() or host, host, port, token, use_ssl)
+        return Profile(str(uuid4()), host, host, port, "", use_ssl=True)
 
     def _find_saved(self, profile: Profile) -> Optional[Profile]:
         """The address only counts for a PC whose identity is not known yet, since another PC can get it."""
@@ -660,26 +639,19 @@ class PlayniteBackend:
         except OSError as error:
             raise RuntimeError(f"Could not search the network. {error}") from error
 
-    async def start_pairing(self, host: str, port: int, use_ssl: bool) -> Dict[str, Any]:
+    async def start_pairing(self, host: str, port: int) -> Dict[str, Any]:
         await self.cancel_pairing()
-        profile = self._new_profile("", host, port, "", use_ssl)
+        try:
+            profile = await self._first_contact(self._pairing_profile(host, port))
+        except AddressError as error:
+            if error.reason == "silent":
+                raise AddressError(f"{error}. Check that Playnite is running and Set up Windows has completed.", error.reason) from error
+            raise
         # The PC gets this number only after it has sent its own, so neither side can steer the code.
         nonce = secrets.token_hex(32)
         body = {"deviceName": socket.gethostname(), "commitment": hashlib.sha256(nonce.encode("ascii")).hexdigest()}
         try:
-            if use_ssl:
-                profile = await self._first_contact(profile)
-            try:
-                reply = await self._request(profile, "POST", "/pair/request", json=body)
-            except AddressError as error:
-                if use_ssl or error.reason == "refused":
-                    raise
-                # The PC may have been set up for https since it was found, or the address was typed.
-                try:
-                    profile = await self._first_contact(profile)
-                except AddressError:
-                    raise error
-                reply = await self._request(profile, "POST", "/pair/request", json=body)
+            reply = await self._request(profile, "POST", "/pair/request", json=body)
         except AddressError as error:
             if error.reason == "refused":
                 raise RuntimeError(UPDATE_MESSAGE) from error
@@ -692,8 +664,9 @@ class PlayniteBackend:
         if isinstance(name, str) and name.strip() and name.isprintable():
             profile = profile.changed(name=name.strip()[:40])
         pairing = {"profile": profile.changed(host_id=host_id), "request_id": request_id, "code": ""}
-        if "nonce" not in reply:
-            # An older extension is already asking its user to compare a code that will never be shown here.
+        version = reply.get("apiVersion")
+        if type(version) is not int or version < API_VERSION:
+            # A legacy server may already be showing a prompt. Cancel without sending any credential.
             self.pairing = pairing
             await self.cancel_pairing()
             raise RuntimeError(UPDATE_MESSAGE)
@@ -735,10 +708,11 @@ class PlayniteBackend:
             if state != "approved":
                 return {"state": state}
             token = reply.get("token")
-            if not isinstance(token, str) or not 0 < len(token) <= 1024 or not token.isascii() or not token.isprintable():
-                raise RuntimeError("Host returned an unexpected token. Pair again.")
-            # The PC hands the token out once, so save it before doing anything else.
-            return {"state": "approved", "profile": self._remember(profile.changed(token=token))}
+            deck_id = clean_host_id(reply.get("deckId"))
+            if not isinstance(token, str) or not HEX_256.fullmatch(token) or not deck_id:
+                raise RuntimeError("Host returned an unexpected pairing credential. Pair again.")
+            # The PC hands the credential out once, so save it before doing anything else.
+            return {"state": "approved", "profile": self._remember(profile.changed(token=token, deck_id=deck_id))}
 
     async def cancel_pairing(self) -> Dict[str, Any]:
         pairing, self.pairing = self.pairing, None
@@ -771,14 +745,12 @@ class PlayniteBackend:
             "name": profile.name,
             "host": profile.host,
             "port": profile.port,
-            "use_ssl": profile.use_ssl,
-            "secure": bool(profile.fingerprint),
+            "secure": profile.is_paired,
             "active": profile.id == self.active_profile_id
         }
 
     async def _check_status(self, profile: Profile) -> Dict[str, Any]:
         # Asked every time, as this is how a change of address is noticed.
-        self._proofs.pop((profile.base_url, profile.token), None)
         # A device that takes the connection and says nothing must not hold up the search for the PC.
         status = await self._request(profile, "GET", "/status", timeout=10)
         if not isinstance(status, dict) or status.get("status") != "ok":
@@ -797,9 +769,12 @@ class PlayniteBackend:
     # Finding a saved PC again
 
     async def _check_saved(self, profile: Profile) -> Dict[str, Any]:
+        profile.require_paired()
         try:
             return await self._check_status(profile)
-        except AddressError:
+        except AddressError as error:
+            if error.reason == "refused":
+                raise
             current = self.profiles.get(profile.id)
             if current and current.base_url == profile.base_url:
                 # At most its identity was learned, which does not make it reachable.
@@ -822,57 +797,36 @@ class PlayniteBackend:
         return current if current is not profile else None
 
     async def _search(self, profile: Profile):
-        async def discover():
-            try:
-                return await asyncio.to_thread(discover_hosts)
-            except OSError:
-                return []
-
-        async def saved_address():
-            # Its certificate is known, so there is nothing new to learn there.
-            return None if profile.fingerprint else await self._prove(profile, profile.host, profile.port, True)
-
-        # Side by side, since both take their full time when the PC is only asleep.
-        hosts, proven = await asyncio.gather(discover(), saved_address())
-        if proven is None:
-            hosts = [host for host in hosts if (host["use_ssl"] or not profile.use_ssl)
-                     and (not profile.host_id or host["host_id"] == profile.host_id)]
-            hosts.sort(key=lambda host: not host["use_ssl"])
-            answers = await asyncio.gather(*(self._prove(profile, host["host"], host["port"], host["use_ssl"])
-                                             for host in hosts[:MAX_CANDIDATES]))
-            proven = next((answer for answer in answers if answer), None)
+        profile.require_paired()
+        try:
+            hosts = await asyncio.to_thread(discover_hosts)
+        except OSError:
+            return
+        candidates = [host for host in hosts if host["use_ssl"] and
+                      (not profile.host_id or host["host_id"] == profile.host_id)]
+        answers = await asyncio.gather(*(self._prove(profile, host["host"], host["port"])
+                                         for host in candidates[:MAX_CANDIDATES]))
+        proven = next((answer for answer in answers if answer), None)
         if proven:
             self._replace(profile, proven)
 
-    async def _prove(self, profile: Profile, host: str, port: int, use_ssl: bool) -> Optional[Profile]:
-        """The profile at this address, if the PC there knows its token. The token itself is not sent."""
-        if profile.use_ssl and not use_ssl:
-            return None
+    async def _prove(self, profile: Profile, host: str, port: int) -> Optional[Profile]:
+        """Test a candidate against the saved pin and ask for proof with the Deck ID alone."""
         try:
-            fingerprint = await read_fingerprint(host, port) if use_ssl else ""
-            if profile.fingerprint and fingerprint != profile.fingerprint:
-                return None
-            return await self._identify(
-                profile.changed(host=host, port=port, use_ssl=use_ssl, fingerprint=fingerprint), timeout=3)
+            return await self._identify(profile.changed(host=host, port=port), timeout=3)
         except (RuntimeError, ValueError):
             return None
 
     async def _identify(self, profile: Profile, timeout: float = 10) -> Profile:
-        """The profile with its PC's identity, once the PC has shown that it knows the token. The token itself is not sent."""
+        """The profile with its PC's identity, once the PC has shown that it knows the token."""
+        profile.require_paired()
         nonce = secrets.token_hex(32)
-        try:
-            reply = await self._request(profile.changed(token=""), "POST", "/identify", timeout=timeout, json={"nonce": nonce})
-        except AddressError as error:
-            if error.reason == "refused":
-                # Extensions from before this request want a token for it.
-                raise AddressError(UPDATE_MESSAGE, "old") from error
-            raise
-        except RuntimeError as error:
-            raise AddressError(str(error)) from error
+        reply = await self._request(profile, "POST", "/identify", timeout=timeout,
+                                    json={"nonce": nonce, "deckId": profile.deck_id})
         host_id, proof = (reply.get("hostId"), reply.get("proof")) if isinstance(reply, dict) else (None, None)
         if not clean_host_id(host_id) or not isinstance(proof, str) or not HEX_256.fullmatch(proof):
             raise AddressError(f"{profile.host} did not answer like Playnite")
-        if not hmac.compare_digest(proof, identity_proof(profile.token, nonce, host_id, profile.fingerprint)):
+        if not hmac.compare_digest(proof, identity_proof(profile.token, profile.deck_id, nonce, host_id, profile.fingerprint)):
             raise AddressError(f"{profile.name or 'This PC'} no longer accepts this Deck. Pair with it again.", "refused")
         if profile.host_id and clean_host_id(host_id) != profile.host_id:
             raise AddressError(f"Another PC answers at {profile.host}. Pair with {profile.name} again.")
@@ -906,24 +860,7 @@ class PlayniteBackend:
         await asyncio.to_thread(send_wake, targets)
 
     async def _request(self, profile: Profile, method: str, path: str, **kwargs) -> Any:
-        if profile.token and not profile.fingerprint:
-            profile = await self._proven(profile)
         return await self._track(profile, self._send(profile, method, path, **kwargs))
-
-    async def _proven(self, profile: Profile) -> Profile:
-        """Every request with a token comes through here: without a pin, nothing else tells whether the PC is still the right one."""
-        key = (profile.base_url, profile.token)
-        if self._proofs.get(key, 0) > time.monotonic():
-            return profile
-        known = await self._track(profile, self._first_contact(profile)) if profile.use_ssl else profile
-        known = await self._identify(known)
-        if (known.fingerprint, known.host_id) == (profile.fingerprint, profile.host_id):
-            known = profile
-        else:
-            self._replace(profile, known)
-        if not known.fingerprint:
-            self._proofs[key] = time.monotonic() + PROOF_SECONDS
-        return known
 
     async def _track(self, profile: Profile, contact: Awaitable[Any]) -> Any:
         """Notes whether the active PC answers."""
@@ -932,7 +869,6 @@ class PlayniteBackend:
             return await contact
         except AddressError as error:
             silent = error.reason == "silent"
-            self._proofs.pop((profile.base_url, profile.token), None)
             raise
         finally:
             # A PC that is being paired, or an address that is no longer used, says nothing about the active one.
@@ -945,19 +881,23 @@ class PlayniteBackend:
         url = f"{profile.base_url}{path}"
         where = f"{profile.host}:{profile.port}"
         limits = aiohttp.ClientTimeout(total=timeout or 30, connect=5)
-        if profile.fingerprint:
-            # Checked after the TLS handshake and before anything is sent, instead of the name and issuer.
-            kwargs["ssl"] = aiohttp.Fingerprint(bytes.fromhex(profile.fingerprint))
+        public = path in {"/pair/request", "/pair/confirm", "/pair/status", "/pair/cancel", "/identify"}
+        if not public:
+            profile.require_paired()
+        if not profile.is_pinned:
+            raise AddressError(f"Pair with {profile.name} again to pin its HTTPS certificate.", "insecure")
+        # TLS validates the saved pin before sending any headers or body. Redirects are disabled.
+        kwargs["ssl"] = aiohttp.Fingerprint(bytes.fromhex(profile.fingerprint))
         try:
             async with aiohttp.ClientSession(timeout=limits) as session:
-                async with session.request(method, url, headers=profile.headers(), allow_redirects=False, **kwargs) as resp:
+                async with session.request(method, url, headers=profile.headers(public=public), allow_redirects=False, **kwargs) as resp:
                     if binary and resp.status == 404:
                         return None
                     if resp.status == 204:
                         return {}
                     if resp.status == 401:
                         raise AddressError(f"{profile.name or 'This PC'} no longer accepts this Deck. Pair with it again."
-                                           if profile.token else "The PC refused the request", "refused")
+                                           if path == "/identify" or not public else "The PC refused the request", "refused")
                     if not 200 <= resp.status < 300:
                         if resp.content_type != "application/json":
                             # Not from the extension, which always explains itself.
