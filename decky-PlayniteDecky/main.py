@@ -12,14 +12,11 @@ class Plugin:
     def __init__(self):
         self.backend = PlayniteBackend(runtime_dir=decky.DECKY_PLUGIN_RUNTIME_DIR, user_home=decky.DECKY_USER_HOME)
 
-    async def connect_profile(self, name: str, host: str, port: int, token: str, use_ssl: bool) -> Dict[str, Any]:
-        return await self.backend.connect_profile(name, host, port, token, use_ssl)
-
     async def find_hosts(self) -> List[Dict[str, Any]]:
         return await self.backend.find_hosts()
 
-    async def start_pairing(self, host: str, port: int, use_ssl: bool) -> Dict[str, Any]:
-        return await self.backend.start_pairing(host, port, use_ssl)
+    async def start_pairing(self, host: str, port: int) -> Dict[str, Any]:
+        return await self.backend.start_pairing(host, port)
 
     async def get_pairing(self) -> Dict[str, Any]:
         return self.backend.get_pairing()

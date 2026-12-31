@@ -55,9 +55,9 @@ If publishing fails after creating a draft, remove the leftover draft before ret
    - reserves the listener URL for your account, because Playnite runs without administrator rights
    - allows inbound TCP 19821, and UDP 19821 for discovery, from the local subnet on private networks
 
-Windows asks for permission because only an administrator can make these changes. The prompt names Windows PowerShell, which runs [`setup-windows.ps1`](setup-windows.ps1). To read the installed copy first, select **Read the script before you run it** in the settings. If you decline the prompt, nothing is changed.
+The administrator prompt names Windows PowerShell. The extension checks the bytes of [`setup-windows.ps1`](setup-windows.ps1) against the SHA-256 built into the extension, then runs the verified bytes in memory. To inspect the installed copy first, select **Read the script before you run it** in the settings. The HTTPS reservation is for the account running Playnite, even if another Windows account approves the prompt.
 
-On a port that was never set up, Windows does not let the server start. If an earlier version of this extension set up the port, the server works without this step, but the connection is not encrypted.
+The server needs an HTTPS certificate bound to its port. If it cannot start, select **Set up Windows** in the extension's settings.
 
 You can also run `setup-windows.ps1` yourself, with Playnite closed. Pass `-Port` for another port, and `-Remove` to undo everything.
 
@@ -65,9 +65,9 @@ You can also run `setup-windows.ps1` yourself, with Playnite closed. Pass `-Port
 powershell -ExecutionPolicy Bypass -File .\setup-windows.ps1
 ```
 
-The settings page shows whether the server is running, whether the connection is encrypted, and why it could not start. **Restart server** uses the port on screen. Saving a new port restarts it too.
+The settings page shows the running address or a startup error. **Restart server** uses the port on screen. Saving a new port restarts it too.
 
-If you used an earlier version, update the plugin on both devices and select **Set up Windows** once. Decks that are already paired switch to the encrypted connection by themselves.
+If you used an earlier version, update both plugins and pair again. Use **Set up Windows** if the PC needs an HTTPS certificate. Saved PCs keep their filters and streaming settings when you pair them again.
 
 ### Stream the monitor the game is on
 
@@ -79,7 +79,7 @@ Sunshine reads its monitor setting only when it starts. If a game opens on a dif
 
 1. Copy `playnite-decky.zip` to the Deck.
 2. In Gaming Mode, open Decky's settings, enable Developer mode, and choose the install from ZIP option in the Developer section.
-3. Open Playnite Decky and select your PC under **PCs on this network**. If it is not listed, enter the name or IP address shown in the extension's settings in Playnite, and select **Pair**. The PC shows a prompt with a 4-digit number. If it matches the number on the Deck, choose **Numbers match**. The Deck receives the token and saves the profile. The port and manual token entry are under **Advanced**.
+3. Open Playnite Decky and select your PC under **PCs on this network**. You can also enter the PC's name or IP address and select **Pair**. For a custom port, open **Advanced**. If the 4-digit numbers on the PC and Deck match, choose **Numbers match** on the PC. The Deck saves its own credential and the PC's certificate fingerprint.
 4. Install Moonlight from Discover in Desktop Mode, open it once, and pair it with your PC.
 5. Select **Open library** in the Playnite Decky panel.
 
@@ -133,11 +133,13 @@ After a request from the Deck, the extension keeps the PC from going to sleep fo
 
 The interface uses Steam's own controls, so it works with the D-pad. Selecting a text field opens the Steam keyboard.
 
-### Security
+## Network access and credentials
 
-After **Set up Windows**, the connection uses HTTPS with a certificate that only this PC has. The Deck remembers the certificate when you pair, and both sides calculate the 4-digit number from it, so the numbers do not match if another device sits in between. From then on, the Deck refuses any other certificate and never goes back to plain HTTP. If the certificate is replaced, pair again.
+The Deck uses HTTPS for the Playnite API, UDP port 19821 to find PCs, and Wake-on-LAN when you ask to wake a saved PC. Windows setup limits incoming API and discovery traffic to the local subnet on Private networks. The Playnite extension talks to Sunshine on Windows loopback. Moonlight, Sunshine and Apollo are installed separately.
 
-Without the setup, the server uses plain HTTP and the token crosses the network in clear text.
+The pairing number covers the HTTPS certificate. After approval, the Deck pins that certificate and accepts only the pinned certificate on later requests. Windows protects per-Deck tokens and the Sunshine password with DPAPI for the Windows account running Playnite. The Deck stores its token, identifier and certificate fingerprint in the Decky plugin's local profile file. In Playnite, **Paired Decks → Revoke** immediately removes that Deck's access. Use **Pair again** beside the saved PC after a revocation or certificate change. A new approval replaces the previous token for that Deck and keeps its saved settings.
+
+**Set up Windows** is the action that requests Windows administrator access. See [Windows installation](#install-on-windows) for the changes and the `-Remove` option, and [Verify a release download](#verify-a-release-download) for package and script verification.
 
 ## Development
 
@@ -168,24 +170,26 @@ It builds the plugin, copies it to the Deck, and restarts Decky Loader. `sudo` a
 
 In Playnite, open **Settings > For developers** and add `playnite-PlayniteDecky\bin\Debug\net462` as an external extension. Uninstall the packaged extension first if it is installed. Then, for each change, close Playnite, run `dotnet build playnite-PlayniteDecky`, and start Playnite.
 
+Run the C# tests on Windows with `dotnet restore playnite-PlayniteDecky.Tests --locked-mode` followed by `dotnet test playnite-PlayniteDecky.Tests --no-restore`. To run the Deck's network integration tests locally, use Python 3.11 and install `decky-PlayniteDecky/requirements-test.txt` with `python -m pip install --require-hashes -r decky-PlayniteDecky/requirements-test.txt` before running `package.sh`.
+
 ## Device smoke test
 
 - Start Playnite as the account you normally use. Enable auto-start and connect from Gaming Mode. Pair, then try **Deny** on a second attempt: the Deck should say the PC declined, and the saved profile should still work. Do the whole test with the controller only.
 - Open the library and switch through the tabs. Each preset should show the same games, count and order as in Playnite. Add a filter, save it, and check that it is still there after restarting Decky Loader. Open a game, go back, and verify that the tab and position are kept.
 - Play a game on each monitor. Moonlight should show the monitor with the game. Quit the game and check that the stream ends. Quit Moonlight instead and check that **Resume stream** works.
 - Quit a game from the panel during a stream. Put the PC to sleep and wake it from the Deck.
-- Select **Set up Windows** with a Deck that is already paired. It should reconnect by itself and show an encrypted connection. Then change the PC's IP address and check that the Deck finds it again.
+- Update an older installation, pair its saved PC again, and confirm its filters and game options are still present. Change the PC's IP address and check that the Deck finds it. Revoke one of two paired Decks and check that it asks to pair again and the other still connects.
 - Try each PC screen mode, and a game option with **Reset to defaults**.
 - Restart Playnite and Decky Loader. Verify that the saved connection opens the library and that the Playnite port and token persist. Stop the Windows host and check that Decky shows a connection error and offers a retry.
 
 ## API
 
-All routes use the `/api/v1` prefix. All except the `/pair` routes and `/identify` expect the bearer token in the `Authorization` header. Responses use camel-case JSON properties.
+API version 5 uses the `/api/v1` prefix over HTTPS. All routes except `/pair/*` and `/identify` expect a bearer token in `Authorization` and the paired Deck ID in `X-Playnite-Deck-Id`. Responses use camel-case JSON properties.
 
 | Route | Purpose |
 |--------|----------|
 | `GET /status` | Health, versions, how to wake the PC, and whether Sunshine is set up |
-| `POST /identify` | Proves that the PC knows the token, for a `nonce`, without sending it |
+| `POST /identify` | Takes `deckId` and `nonce`. Returns a proof using that Deck's token, or HTTP 401 if its pairing is unknown or revoked |
 | `GET /games` | Paged library with `q`, `platform`, `installed`, `presetId`, `sort`, `sortAscending`, and JSON `filter` parameters |
 | `GET /games/{id}` | Game metadata |
 | `GET /games/{id}/image` | Cover or background as JPEG, with `kind` and `width` |
@@ -200,9 +204,9 @@ All routes use the `/api/v1` prefix. All except the `/pair` routes and `/identif
 | `GET /play` | Progress, the game's monitor, and whether Sunshine streams it |
 | `POST /play/stream-now`, `/play/cancel` | Stop waiting for the window, or forget the session. Neither closes the game |
 
-Discovery is a UDP broadcast to port 19821. The PC answers only senders on its own subnet, with its name, ID, API port, and whether it uses HTTPS.
+Discovery is a UDP broadcast to port 19821. The PC answers only senders on its own subnet, with its name, ID and HTTPS API port.
 
-Pairing uses `POST /pair/request`, `POST /pair/confirm`, `GET /pair/status`, and `POST /pair/cancel`. Each side adds a random value, and the Deck commits to its own before it sees the PC's. One request can wait at a time, it expires after two minutes, and the token is handed out once, after approval on the PC.
+Pairing uses `POST /pair/request`, `POST /pair/confirm`, `GET /pair/status`, and `POST /pair/cancel`. Each side adds a random value, and the Deck commits to its own before it sees the PC's. One request can wait at a time. A confirmed request expires after two minutes, and denial, expiry or cancellation starts a 30-second cooldown. The Deck confirms with an ID specific to that PC and receives its token once after approval. Public request bodies are limited to 1 KiB and authenticated request bodies to 64 KiB. The Deck caps public JSON replies at 16 KiB and authenticated JSON replies at 16 MiB.
 
 Without a sort parameter, a preset's own order applies, then the name. Hidden games are listed only if the preset or filter asks for them. The filter request combines its conditions with AND.
 

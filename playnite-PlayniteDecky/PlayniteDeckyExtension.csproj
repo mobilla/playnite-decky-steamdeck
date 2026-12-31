@@ -23,9 +23,18 @@
     <Reference Include="WindowsBase" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PlayniteDeckyExtension.Tests" />
     <None Update="extension.yaml" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\setup-windows.ps1" Link="setup-windows.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\setup-windows.ps1" Link="setup-windows.ps1" CopyToOutputDirectory="Always" />
   </ItemGroup>
+  <Target Name="HashWindowsSetupScript" BeforeTargets="GetAssemblyAttributes">
+    <GetFileHash Files="$(MSBuildProjectDirectory)/../setup-windows.ps1" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="WindowsSetupSha256" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="WindowsSetupSha256" Value="$(WindowsSetupSha256)" />
+    </ItemGroup>
+  </Target>
   <Target Name="ReadExtensionVersion" BeforeTargets="GetAssemblyVersion">
     <PropertyGroup>
       <ExtensionManifest>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/extension.yaml'))</ExtensionManifest>

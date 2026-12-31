@@ -37,7 +37,7 @@ try {
 }
 
 Copy-Item -LiteralPath $package -Destination $work
-$windowsPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
+$windowsPowerShell = Join-Path ([Environment]::GetFolderPath('SystemX86')) 'WindowsPowerShell/v1.0/powershell.exe'
 & $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot/test-playnite-package.ps1" `
     -Package (Join-Path $work 'PlayniteDeckyExtension.pext') -Playnite (Split-Path $toolbox) -Version $version
 if ($LASTEXITCODE -ne 0) { throw 'The packaged extension could not load with the Playnite assemblies.' }
