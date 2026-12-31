@@ -8,7 +8,7 @@
     "build": "rollup -c",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/test_structure.cjs && node --test tests/races.test.cjs tests/library.test.cjs && python -m unittest discover -s tests"
+    "test": "node tests/test_structure.cjs && node --test tests/races.test.cjs tests/library.test.cjs && node tests/run_backend.cjs"
   },
   "keywords": [
     "decky",

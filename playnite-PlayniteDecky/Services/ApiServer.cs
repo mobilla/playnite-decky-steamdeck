@@ -505,7 +505,7 @@ namespace PlayniteDeckyExtension.Services
             if (string.IsNullOrEmpty(json)) return null;
             try
             {
-                return JsonConvert.DeserializeObject<FilterRequestDto>(json!, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None })
+                return JsonInput.Deserialize<FilterRequestDto>(json!, DateParseHandling.None)
                     ?? throw new ArgumentException("Invalid filter JSON");
             }
             catch (JsonException)
@@ -636,7 +636,7 @@ namespace PlayniteDeckyExtension.Services
             try
             {
                 var body = reader.ReadToEnd();
-                return optional && string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
+                return optional && string.IsNullOrWhiteSpace(body) ? new JObject() : JsonInput.ReadObject(body);
             }
             catch (JsonException)
             {

@@ -69,7 +69,7 @@ namespace PlayniteDeckyExtension.Services
                 try
                 {
                     if (!File.Exists(_file)) return;
-                    _changes.AddRange(JsonConvert.DeserializeObject<List<Change>>(File.ReadAllText(_file)) ?? new List<Change>());
+                    _changes.AddRange(JsonInput.Deserialize<List<Change>>(File.ReadAllText(_file)) ?? new List<Change>());
                     // Earlier versions fell back to device names, which can mean another monitor by now.
                     _changes.RemoveAll(change => change.MonitorId.StartsWith(@"\\.\"));
                 }
