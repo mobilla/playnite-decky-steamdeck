@@ -2,7 +2,10 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Security.Principal;
+using System.Text;
 
 namespace PlayniteDeckyExtension.Services
 {
@@ -25,9 +28,29 @@ namespace PlayniteDeckyExtension.Services
             string user;
             // Named here, because another account may approve the prompt.
             using (var identity = WindowsIdentity.GetCurrent()) user = identity.Name;
+            var hash = typeof(WindowsSetup).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .Single(attribute => attribute.Key == "WindowsSetupSha256").Value;
+            var encodedPath = Convert.ToBase64String(Encoding.UTF8.GetBytes(script));
+            var encodedUser = Convert.ToBase64String(Encoding.UTF8.GetBytes(user));
+            var bootstrap = $@"
+$ErrorActionPreference = 'Stop'
+$path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encodedPath}'))
+$user = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{encodedUser}'))
+$bytes = [IO.File]::ReadAllBytes($path)
+$sha = [Security.Cryptography.SHA256]::Create()
+try {{ $actual = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }}
+finally {{ $sha.Dispose() }}
+if ($actual -ne '{hash}') {{ throw 'The Windows setup script did not pass its integrity check.' }}
+$reader = [IO.StreamReader]::new([IO.MemoryStream]::new($bytes), [Text.Encoding]::UTF8, $true)
+try {{ $text = $reader.ReadToEnd() }}
+finally {{ $reader.Dispose() }}
+& ([scriptblock]::Create($text)) -Port {port} -User $user -FromPlaynite
+exit $LASTEXITCODE
+";
+            var command = Convert.ToBase64String(Encoding.Unicode.GetBytes(bootstrap));
             var start = new ProcessStartInfo(
                 Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                $"-NoProfile -ExecutionPolicy Bypass -File \"{script}\" -Port {port} -User \"{user}\" -FromPlaynite")
+                $"-NoProfile -ExecutionPolicy Bypass -EncodedCommand {command}")
             {
                 UseShellExecute = true,
                 Verb = "runas"

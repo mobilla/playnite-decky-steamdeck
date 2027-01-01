@@ -5,26 +5,35 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 
 rm -rf release playnite-PlayniteDecky/bin/Release decky-PlayniteDecky/dist
 mkdir release
+python="${PACKAGE_PYTHON:-python3}"
 
 (
   cd decky-PlayniteDecky
   pnpm install --frozen-lockfile
   pnpm run typecheck
-  pnpm run test
+  pnpm run test:frontend
+  "$python" -m unittest discover -s tests
   pnpm run build
 )
-dotnet build playnite-PlayniteDecky/PlayniteDeckyExtension.csproj -c Release
+dotnet restore playnite-PlayniteDecky/PlayniteDeckyExtension.csproj --locked-mode
+dotnet build playnite-PlayniteDecky/PlayniteDeckyExtension.csproj -c Release --no-restore
 
-python3 - <<'PY'
+if [[ -n "${PLAYNITE_TOOLBOX:-}" ]]; then
+  "$python" .github/scripts/pack-playnite.py
+fi
+
+"$python" - <<'PY'
+import os
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 # Playnite expects the extension files at the archive root.
-source = Path("playnite-PlayniteDecky/bin/Release/net462")
-with ZipFile("release/PlayniteDeckyExtension.pext", "w", ZIP_DEFLATED) as archive:
-    for file in sorted(source.iterdir()):
-        if file.suffix != ".pdb":
-            archive.write(file, file.name)
+if not os.environ.get("PLAYNITE_TOOLBOX"):
+    source = Path("playnite-PlayniteDecky/bin/Release/net462")
+    with ZipFile("release/PlayniteDeckyExtension.pext", "w", ZIP_DEFLATED) as archive:
+        for file in sorted(source.iterdir()):
+            if file.suffix != ".pdb":
+                archive.write(file, file.name)
 
 # Decky expects a single top-level plugin folder.
 source = Path("decky-PlayniteDecky")

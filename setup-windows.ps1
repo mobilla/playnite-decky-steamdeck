@@ -195,4 +195,7 @@ $public = @(Get-NetConnectionProfile | Where-Object NetworkCategory -eq 'Public'
 foreach ($network in $public) {
     Write-Warning "$($network.InterfaceAlias) is a Public network, so the firewall rule does not apply to it."
 }
-if ($FromPlaynite -and $public.Count -gt 0) { exit 2 }
+if ($FromPlaynite) {
+    if ($public.Count -gt 0) { exit 2 }
+    exit 0
+}
