@@ -22,6 +22,35 @@ This type-checks, tests, and builds both plugins, then writes to `release/`:
 - `playnite-decky.zip` for Decky Loader
 - `setup-windows.ps1`, the same Windows setup that the extension's settings can run
 
+## Publish a release
+
+Set the same version in the Decky `package.json`, Playnite `extension.yaml`,
+and Playnite `.csproj` on `main`. Enable immutable GitHub releases before tagging.
+
+1. Push a candidate tag such as `v1.0.0-rc.1` on the intended `main` commit.
+   The **Release** workflow tests both plugins, packs the Playnite extension with
+   Toolbox, and publishes a GitHub prerelease with checksums and attestations.
+2. Verify the downloads and install them on Windows and Steam Deck. If a fix
+   is needed, merge it and tag the fixed commit with the next RC number.
+3. Push `v1.0.0` on the same commit as the candidate that passed. The stable
+   tag runs the release build again. After publishing, the workflow verifies
+   the updated installer manifest and pushes `release/v1.0.0`. Open a PR
+   from that branch into `main`. Merging it makes the package available
+   to clients that use this installer manifest.
+
+To verify a downloaded package, compare its hash with `SHA256SUMS.txt` and
+verify its build provenance from PowerShell.
+
+```powershell
+Get-FileHash .\PlayniteDeckyExtension.pext -Algorithm SHA256
+gh attestation verify .\PlayniteDeckyExtension.pext --repo mobilla/playnite-decky-steamdeck
+```
+
+To test a manifest update without pushing a branch, open **Actions → Release →
+Run workflow** on `main` and enter an already published stable tag. If release
+publication is interrupted, use **Re-run failed jobs** to reuse the original
+build artifact.
+
 ## Install on Windows
 
 1. Open `PlayniteDeckyExtension.pext`, confirm the install, and restart Playnite.

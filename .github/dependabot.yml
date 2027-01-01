@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /decky-PlayniteDecky
+    schedule:
+      interval: monthly
+    groups:
+      decky:
+        patterns: ["*"]
+  - package-ecosystem: nuget
+    directory: /playnite-PlayniteDecky
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: PlayniteSDK
+      - dependency-name: Newtonsoft.Json
+      - dependency-name: System.ValueTuple
+    groups:
+      playnite:
+        patterns: ["*"]

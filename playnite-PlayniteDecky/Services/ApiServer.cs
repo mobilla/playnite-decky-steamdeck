@@ -490,7 +490,8 @@ namespace PlayniteDeckyExtension.Services
             if (string.IsNullOrEmpty(json)) return null;
             try
             {
-                return JsonConvert.DeserializeObject<FilterRequestDto>(json!, new JsonSerializerSettings { DateParseHandling = DateParseHandling.None })
+                return JsonConvert.DeserializeObject<FilterRequestDto>(json!, new JsonSerializerSettings
+                    { DateParseHandling = DateParseHandling.None, MaxDepth = 32 })
                     ?? throw new ArgumentException("Invalid filter JSON");
             }
             catch (JsonException)
