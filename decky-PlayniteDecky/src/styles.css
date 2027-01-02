@@ -101,7 +101,7 @@
 .pnd-saved-pc { display: flex; gap: 8px; width: 100%; }
 .pnd-panel .pnd-saved-connect { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pnd-panel .pnd-saved-connect span { display: block; }
-.pnd-panel .pnd-saved-delete { flex: none; width: auto; min-width: 0; padding: 8px 12px; }
+.pnd-panel .pnd-saved-action { flex: none; width: auto; min-width: 0; padding: 8px 12px; }
 
 .pnd-filter { display: flex; flex-direction: column; height: 100%; }
 .pnd-filter-head { flex: none; display: flex; align-items: center; gap: 24px; padding: 14px 32px 12px; }

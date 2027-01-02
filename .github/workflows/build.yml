@@ -37,7 +37,16 @@ jobs:
         shell: bash
         env:
           PACKAGE_PYTHON: python
-        run: bash package.sh
+        run: |
+          python -m pip install --require-hashes -r decky-PlayniteDecky/requirements-test.txt
+          python .github/scripts/test-release-metadata.py
+          python .github/scripts/release-metadata.py check
+          dotnet restore playnite-PlayniteDecky.Tests --locked-mode
+          dotnet test playnite-PlayniteDecky.Tests -c Release --no-restore
+          bash package.sh
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            python .github/scripts/release-metadata.py notes --tag "$GITHUB_REF_NAME" --output release/release-notes.md
+          fi
       - name: Check the packaged extension in 32-bit Windows PowerShell
         run: |
           $powerShell32 = "$env:WINDIR/SysWOW64/WindowsPowerShell/v1.0/powershell.exe"

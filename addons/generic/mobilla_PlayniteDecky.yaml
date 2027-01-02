@@ -1,0 +1,7 @@
+AddonId: 8e2f1c6e-6a6a-4f0d-9b5c-7a0d1f8b2c44
+Type: Generic
+Name: Playnite Decky Extension
+Author: Mobilla
+ShortDescription: Browse your Playnite library and launch games from Steam Deck.
+InstallerManifestUrl: https://raw.githubusercontent.com/mobilla/playnite-decky-steamdeck/main/playnite-installer.yaml
+SourceUrl: https://github.com/mobilla/playnite-decky-steamdeck

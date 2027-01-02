@@ -17,16 +17,19 @@ namespace PlayniteDeckyExtension.Views
         private const int LabelWidth = 170;
         private readonly PluginSettings _settings;
         private readonly ApiServer _server;
+        private readonly PairedDecks _decks;
+        private readonly StackPanel _pairedDecks = new StackPanel();
         private readonly TextBlock _serverStatus = new TextBlock { MaxWidth = 390, TextWrapping = TextWrapping.Wrap };
         private readonly Button _restart = new Button();
         private readonly StackPanel _serverActions = new StackPanel();
         private readonly StackPanel _setupActions = new StackPanel();
         private readonly TextBlock _setupNeed = Note("");
 
-        internal PluginSettingsView(PluginSettings settings, ApiServer server)
+        internal PluginSettingsView(PluginSettings settings, ApiServer server, PairedDecks decks)
         {
             _server = server;
             _settings = settings;
+            _decks = decks;
             InitializeComponent();
             DataContext = settings;
             ShowServer();
@@ -35,12 +38,37 @@ namespace PlayniteDeckyExtension.Views
             {
                 _server.Changed -= OnServerChanged;
                 _server.Changed += OnServerChanged;
+                _decks.Changed -= OnPairedDecksChanged;
+                _decks.Changed += OnPairedDecksChanged;
                 ShowServer();
+                ShowPairedDecks();
             };
-            Unloaded += (s, e) => _server.Changed -= OnServerChanged;
+            Unloaded += (s, e) =>
+            {
+                _server.Changed -= OnServerChanged;
+                _decks.Changed -= OnPairedDecksChanged;
+            };
         }
 
         private void OnServerChanged() => Dispatcher.BeginInvoke(new Action(ShowServer));
+        private void OnPairedDecksChanged() => Dispatcher.BeginInvoke(new Action(ShowPairedDecks));
+
+        private void ShowPairedDecks()
+        {
+            _pairedDecks.Children.Clear();
+            if (_decks.Problem is string problem) _pairedDecks.Children.Add(Note(problem));
+            var decks = _decks.List();
+            if (decks.Length == 0) _pairedDecks.Children.Add(Note("No Decks paired."));
+            foreach (var deck in decks)
+            {
+                var revoke = new Button { Content = "Revoke", ToolTip = $"Revoke access for {deck.Name}" };
+                _pairedDecks.Children.Add(Row($"{deck.Name} ({deck.Id.Substring(0, 8)})", ActionButton(revoke, async () =>
+                {
+                    await Task.Run(() => _decks.Revoke(deck.Id));
+                    return string.Empty;
+                })));
+            }
+        }
 
         private void ShowServer()
         {
@@ -49,19 +77,13 @@ namespace PlayniteDeckyExtension.Views
             if (state.IsRunning)
             {
                 var address = HostInfo.Addresses().FirstOrDefault() ?? HostInfo.Name;
-                _serverStatus.Text = $"Running at {address}:{state.Port}. " +
-                    (state.IsEncrypted ? "The connection is encrypted." : "The connection is not encrypted. Select Set up Windows to change that.");
+                _serverStatus.Text = $"Running at {address}:{state.Port} over HTTPS.";
             }
             else _serverStatus.Text = state.Problem == null ? "Stopped." : $"Not running. {state.Problem}";
 
-            // Without a reservation from this or an earlier setup, Windows does not let the server start at all.
-            _setupNeed.Text = !state.IsRunning
-                ? "Windows does not let the server start on a port that was never set up. If an earlier version of this extension " +
-                  "set up the port, the server works without this step, but the connection is not encrypted."
-                : state.IsEncrypted
-                    ? "This is done for the current port. You only need it again if you change the port."
-                    : "This is optional on this PC. The server works without it, but the connection is not encrypted: another device " +
-                      "on your network could read what is sent, including the token that gives access to this server.";
+            _setupNeed.Text = state.IsRunning
+                ? "Windows is set up for the running server. Run setup again if you change the port."
+                : "Run Set up Windows once for this port to enable the HTTPS server.";
         }
 
         /// <summary>For actions on the server, which use the port that is on screen.</summary>
@@ -84,7 +106,14 @@ namespace PlayniteDeckyExtension.Views
         {
             var tabs = new TabControl();
             tabs.Items.Add(SettingsTab("Connection", ConnectionSettings()));
-            tabs.Items.Add(SettingsTab("Authentication", AuthenticationSettings()));
+            tabs.Items.Add(SettingsTab("Paired Decks", new StackPanel
+            {
+                Children =
+                {
+                    Note("Revoking takes effect immediately. Pair the Deck again to restore access."),
+                    _pairedDecks
+                }
+            }));
             tabs.Items.Add(SettingsTab("Streaming", StreamingSettings()));
             tabs.Items.Add(SettingsTab("Diagnostics", new StackPanel
             {
@@ -120,6 +149,7 @@ namespace PlayniteDeckyExtension.Views
         private StackPanel ConnectionSettings()
         {
             var root = new StackPanel();
+
             root.Children.Add(Heading("This PC (enter one of these on the Steam Deck)"));
             var addresses = HostInfo.Addresses();
             root.Children.Add(Row("Name:", ReadOnlyText(HostInfo.Name)));
@@ -166,18 +196,6 @@ namespace PlayniteDeckyExtension.Views
             root.Children.Add(Row("", TestButton()));
             root.Children.Add(Row("Sunshine application:", BoundText(nameof(PluginSettings.StreamApp), 200)));
             root.Children.Add(Row("Wait for a game window (s):", BoundText(nameof(PluginSettings.WindowTimeout), 80)));
-            return root;
-        }
-
-        private StackPanel AuthenticationSettings()
-        {
-            var root = new StackPanel();
-            var token = BoundText(nameof(PluginSettings.BearerToken), 300);
-            token.IsReadOnly = true;
-            root.Children.Add(Row("Bearer token:", token));
-            var regenerate = new Button { Content = "Regenerate token" };
-            regenerate.Click += (s, e) => _settings.BearerToken = Guid.NewGuid().ToString("N");
-            root.Children.Add(Row("", regenerate));
             return root;
         }
 

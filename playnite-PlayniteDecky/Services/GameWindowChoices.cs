@@ -58,8 +58,7 @@ namespace PlayniteDeckyExtension.Services
             try
             {
                 if (File.Exists(_file))
-                    return JsonConvert.DeserializeObject<Dictionary<Guid, string>>(File.ReadAllText(_file),
-                        new JsonSerializerSettings { MaxDepth = 32 }) ?? new Dictionary<Guid, string>();
+                    return JsonInput.Deserialize<Dictionary<Guid, string>>(File.ReadAllText(_file)) ?? new Dictionary<Guid, string>();
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is JsonException)
             {

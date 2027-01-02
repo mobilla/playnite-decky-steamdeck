@@ -17,7 +17,7 @@ if (-not $dryRun -and -not $release.isImmutable) {
 }
 
 $project = [xml](git show "${tag}:playnite-PlayniteDecky/PlayniteDeckyExtension.csproj" | Out-String)
-$sdk = ($project.Project.ItemGroup.PackageReference | Where-Object Include -eq 'PlayniteSDK').Version
+$sdk = ([string]($project.Project.ItemGroup.PackageReference | Where-Object Include -eq 'PlayniteSDK').Version).Trim([char[]]'[]')
 $extension = git show "${tag}:playnite-PlayniteDecky/extension.yaml" | Out-String
 if ($sdk -notmatch '^\d+\.\d+(\.\d+)?$' -or
     $extension -notmatch '(?m)^Id: ([0-9a-fA-F-]{36})\r?$') {
