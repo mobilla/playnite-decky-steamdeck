@@ -10,6 +10,7 @@ namespace PlayniteDeckyExtension
     public class Plugin : GenericPlugin
     {
         private readonly PluginSettings _settings;
+        private readonly PairedDecks _decks;
         private readonly LaunchManager _launcher;
         private readonly ApiServer _apiServer;
 
@@ -20,9 +21,11 @@ namespace PlayniteDeckyExtension
             Properties = new GenericPluginProperties { HasSettings = true };
             var saved = LoadPluginSettings<PluginSettings>();
             _settings = saved ?? new PluginSettings();
-            if (_settings.EnsureHostId() || saved == null) SavePluginSettings(_settings);
-            _launcher = new LaunchManager(api, _settings, GetPluginUserDataPath());
-            _apiServer = new ApiServer(api, _settings, _launcher);
+            if (_settings.EnsureHostId() || saved == null || _settings.HadLegacyToken) SavePluginSettings(_settings);
+            var dataPath = GetPluginUserDataPath();
+            _decks = new PairedDecks(dataPath);
+            _launcher = new LaunchManager(api, _settings, dataPath);
+            _apiServer = new ApiServer(api, _settings, _launcher, _decks);
             _apiServer.Changed += ReportServer;
             _settings.SettingsSaved = () =>
             {
@@ -36,6 +39,8 @@ namespace PlayniteDeckyExtension
         public override void OnApplicationStarted(OnApplicationStartedEventArgs e)
         {
             base.OnApplicationStarted(e);
+            if (_decks.Problem is string problem)
+                PlayniteApi.Notifications.Add(new NotificationMessage("PlayniteDeckyPairedDecks", problem, NotificationType.Error));
             if (_settings.AutoStart) _apiServer.Start();
         }
 
@@ -69,7 +74,7 @@ namespace PlayniteDeckyExtension
 
         public override System.Windows.Controls.UserControl GetSettingsView(bool firstRunSettings)
         {
-            return new Views.PluginSettingsView(_settings, _apiServer);
+            return new Views.PluginSettingsView(_settings, _apiServer, _decks);
         }
     }
 }

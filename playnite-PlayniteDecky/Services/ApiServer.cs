@@ -23,9 +23,6 @@ namespace PlayniteDeckyExtension.Services
         public bool IsRunning { get; set; }
         /// <summary>The one that it uses, or that it could not start with.</summary>
         public int Port { get; set; }
-        /// <summary>SHA-256 of its certificate, or empty without encryption.</summary>
-        public string Fingerprint { get; set; } = string.Empty;
-        public bool IsEncrypted => Fingerprint.Length > 0;
         public string? Problem { get; set; }
     }
 
@@ -34,13 +31,14 @@ namespace PlayniteDeckyExtension.Services
         private readonly IPlayniteAPI _playniteApi;
         private readonly PluginSettings _settings;
         private readonly LaunchManager _launcher;
+        private readonly PairedDecks _decks;
         private readonly ImageService _images = new ImageService();
         private static readonly JsonSerializerSettings JsonSettings = new JsonSerializerSettings
         {
             ContractResolver = new CamelCasePropertyNamesContractResolver()
         };
         /// <summary>The Deck asks for an update of this extension if it needs a higher one.</summary>
-        internal const int Version = 4;
+        internal const int Version = 5;
         private readonly KeepAwake _awake = new KeepAwake();
         private readonly PairingManager _pairing = new PairingManager();
         // Held while the server starts or stops. Never notify under it: that waits for the UI thread, which may want it too.
@@ -56,11 +54,12 @@ namespace PlayniteDeckyExtension.Services
         /// <summary>The state may be different now. Raised on any thread.</summary>
         internal event Action? Changed;
 
-        internal ApiServer(IPlayniteAPI playniteApi, PluginSettings settings, LaunchManager launcher)
+        internal ApiServer(IPlayniteAPI playniteApi, PluginSettings settings, LaunchManager launcher, PairedDecks decks)
         {
             _playniteApi = playniteApi;
             _settings = settings;
             _launcher = launcher;
+            _decks = decks;
         }
 
         /// <summary>Does not throw. The state tells how it went.</summary>
@@ -92,7 +91,6 @@ namespace PlayniteDeckyExtension.Services
                 _isSettingUp = true;
                 port = _settings.ApiPort;
                 wasRunning = _state.IsRunning;
-                // Windows does not reserve a port for HTTPS while someone uses it for HTTP.
                 if (wasRunning) Close(new ServerState());
             }
             if (wasRunning) Changed?.Invoke();
@@ -137,9 +135,14 @@ namespace PlayniteDeckyExtension.Services
             string fingerprint;
             try
             {
-                // With a certificate it is HTTPS or nothing: the Deck would not accept less, and nobody would notice.
                 fingerprint = ServerCertificate.GetFingerprint(port);
-                listener.Prefixes.Add($"{(fingerprint.Length > 0 ? "https" : "http")}://*:{port}/");
+                if (fingerprint.Length == 0)
+                {
+                    listener.Close();
+                    _state = new ServerState { Port = port, Problem = $"Port {port} has no HTTPS certificate. Select Set up Windows in the extension's settings." };
+                    return null;
+                }
+                listener.Prefixes.Add($"https://*:{port}/");
                 listener.Start();
             }
             catch (Exception ex)
@@ -149,11 +152,11 @@ namespace PlayniteDeckyExtension.Services
                 return null;
             }
             _listener = listener;
-            _state = new ServerState { IsRunning = true, Port = port, Fingerprint = fingerprint };
+            _state = new ServerState { IsRunning = true, Port = port };
             _ = Task.Run(() => ListenLoop(listener, fingerprint));
 
             // Discovery is a convenience, so the API keeps running without it.
-            var discovery = new DiscoveryResponder(port, fingerprint.Length > 0, _settings.HostId);
+            var discovery = new DiscoveryResponder(port, _settings.HostId);
             try
             {
                 discovery.Start();
@@ -229,8 +232,8 @@ namespace PlayniteDeckyExtension.Services
                 var path = request.Url?.AbsolutePath ?? "/";
                 // Pairing is how a client gets the token, and with "identify" it finds out whether this PC is the one that gave it.
                 // Browsers send Origin, the Decky backend does not.
-                var isOpen = (path.StartsWith("/api/v1/pair/") || path == "/api/v1/identify") && request.Headers["Origin"] == null;
-                if (!isOpen && !IsAuthorized(request))
+                var isOpen = path.StartsWith("/api/v1/pair/", StringComparison.Ordinal) || path == "/api/v1/identify";
+                if (isOpen ? request.Headers["Origin"] != null : !IsAuthorized(request))
                 {
                     response.StatusCode = (int)HttpStatusCode.Unauthorized;
                     response.AddHeader("WWW-Authenticate", "Bearer");
@@ -242,7 +245,20 @@ namespace PlayniteDeckyExtension.Services
                 object content;
                 try
                 {
-                    content = await RouteRequest(request, path, fingerprint);
+                    var body = await RequestBody.Read(request.InputStream, request.ContentLength64,
+                        isOpen ? RequestBody.PublicLimit : RequestBody.AuthenticatedLimit);
+                    content = await RouteRequest(request, path, fingerprint, body);
+                }
+                catch (RequestBodyTooLargeException ex)
+                {
+                    response.StatusCode = (int)HttpStatusCode.RequestEntityTooLarge;
+                    response.KeepAlive = false;
+                    content = new { error = ex.Message };
+                }
+                catch (UnknownDeckException)
+                {
+                    response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                    content = new { error = "This Deck is no longer paired. Pair with this PC again." };
                 }
                 catch (ArgumentException ex)
                 {
@@ -300,7 +316,7 @@ namespace PlayniteDeckyExtension.Services
             if (auth == null || !auth.StartsWith(bearer, StringComparison.OrdinalIgnoreCase)) return false;
 
             var token = auth.Substring(bearer.Length).Trim();
-            return token.Length > 0 && Handshake.IsEqual(token, _settings.BearerToken);
+            return Handshake.IsHex(token, 64, 64) && _decks.IsAuthorized(request.Headers["X-Playnite-Deck-Id"], token);
         }
 
         /// <summary>Sends bytes as a JPEG and anything else as JSON.</summary>
@@ -313,7 +329,9 @@ namespace PlayniteDeckyExtension.Services
             return response.OutputStream.WriteAsync(buffer, 0, buffer.Length);
         }
 
-        private async Task<object> RouteRequest(HttpListenerRequest request, string path, string fingerprint)
+        private sealed class UnknownDeckException : Exception { }
+
+        private async Task<object> RouteRequest(HttpListenerRequest request, string path, string fingerprint, byte[] body)
         {
             const string gamePrefix = "/api/v1/games/";
             if (path.StartsWith(gamePrefix))
@@ -329,19 +347,19 @@ namespace PlayniteDeckyExtension.Services
                     case "GET image": return await HandleImage(request, game);
                     case "GET actions": return await _launcher.GetActions(game);
                     case "GET windows": return await _launcher.GetWindows(game);
-                    case "POST window": return await HandleChooseWindow(request, game);
-                    case "POST quit": return await HandleQuit(request, game);
+                    case "POST window": return await HandleChooseWindow(ReadBody(body, request.ContentEncoding), game);
+                    case "POST quit": return await HandleQuit(ReadBody(body, request.ContentEncoding), game);
                     case "POST install": return HandleInstall(game);
                 }
             }
 
             switch ($"{request.HttpMethod} {path}")
             {
-                case "POST /api/v1/pair/request": return await HandlePairRequest(request);
-                case "POST /api/v1/pair/confirm": return await HandlePairConfirm(request, fingerprint);
+                case "POST /api/v1/pair/request": return HandlePairRequest(ReadBody(body, request.ContentEncoding));
+                case "POST /api/v1/pair/confirm": return HandlePairConfirm(ReadBody(body, request.ContentEncoding), fingerprint);
                 case "GET /api/v1/pair/status": return HandlePairStatus(request);
-                case "POST /api/v1/pair/cancel": return await HandlePairCancel(request);
-                case "POST /api/v1/identify": return await HandleIdentify(request, fingerprint);
+                case "POST /api/v1/pair/cancel": return HandlePairCancel(ReadBody(body, request.ContentEncoding));
+                case "POST /api/v1/identify": return HandleIdentify(ReadBody(body, request.ContentEncoding), fingerprint);
                 case "GET /api/v1/status": return HandleStatus();
                 case "GET /api/v1/games": return HandleGames(request);
                 case "GET /api/v1/filters": return FilterMapper.GetFilterDefinitions(_playniteApi.Database).ToList();
@@ -349,18 +367,17 @@ namespace PlayniteDeckyExtension.Services
                 case "GET /api/v1/presets": return await HandlePresets();
                 case "GET /api/v1/diagnostics": return new { text = await Task.Run(CreateDiagnostics) };
                 case "GET /api/v1/play": return _launcher.GetSession();
-                case "POST /api/v1/play": return await HandlePlay(request);
-                case "POST /api/v1/play/stream-now": return _launcher.StreamNow(ReadRequestId(await ReadBody(request, optional: true)));
-                case "POST /api/v1/play/cancel": return _launcher.Cancel(ReadRequestId(await ReadBody(request, optional: true)));
+                case "POST /api/v1/play": return await HandlePlay(ReadBody(body, request.ContentEncoding));
+                case "POST /api/v1/play/stream-now": return _launcher.StreamNow(ReadRequestId(ReadBody(body, request.ContentEncoding, optional: true)));
+                case "POST /api/v1/play/cancel": return _launcher.Cancel(ReadRequestId(ReadBody(body, request.ContentEncoding, optional: true)));
                 default: throw new KeyNotFoundException($"Endpoint {request.HttpMethod} {path} not found");
             }
         }
 
         internal string CreateDiagnostics() => Diagnostics.Create(_playniteApi, _settings, _state, _launcher.GetSession().ScreenMode);
 
-        private async Task<object> HandlePairRequest(HttpListenerRequest request)
+        private object HandlePairRequest(JObject body)
         {
-            var body = await ReadBody(request);
             var deviceName = new string((body.GetValue("deviceName")?.ToString() ?? string.Empty)
                 .Where(c => !char.IsControl(c)).Take(40).ToArray()).Trim();
 
@@ -369,15 +386,16 @@ namespace PlayniteDeckyExtension.Services
             if (!Handshake.IsHex(commitment, 64, 64)) throw new ArgumentException("Update the Playnite plugin on your Steam Deck.");
 
             var session = _pairing.TryStart(deviceName.Length == 0 ? "Unknown device" : deviceName, commitment!)
-                ?? throw new ArgumentException("Another pairing is waiting. Answer the prompt on your PC first.");
-            return new { requestId = session.RequestId, nonce = session.Nonce, hostName = HostInfo.Name, hostId = _settings.HostId };
+                ?? throw new ArgumentException("Pairing is busy. Answer any prompt on your PC or wait 30 seconds and try again.");
+            return new { requestId = session.RequestId, nonce = session.Nonce, hostName = HostInfo.Name, hostId = _settings.HostId, apiVersion = Version };
         }
 
-        private async Task<object> HandlePairConfirm(HttpListenerRequest request, string fingerprint)
+        private object HandlePairConfirm(JObject body, string fingerprint)
         {
-            var body = await ReadBody(request);
+            if (!Guid.TryParseExact(body.GetValue("deckId")?.ToString(), "D", out var deckId) || deckId == Guid.Empty)
+                throw new ArgumentException("Update the Playnite plugin on your Steam Deck.");
             var session = _pairing.Confirm(
-                body.GetValue("requestId")?.ToString() ?? string.Empty, body.GetValue("nonce")?.ToString() ?? string.Empty, fingerprint)
+                body.GetValue("requestId")?.ToString() ?? string.Empty, body.GetValue("nonce")?.ToString() ?? string.Empty, fingerprint, deckId)
                 ?? throw new ArgumentException("This pairing is not valid anymore. Start again on the Steam Deck.");
 
             _ = _playniteApi.MainView.UIDispatcher.BeginInvoke(new Action(() =>
@@ -389,27 +407,26 @@ namespace PlayniteDeckyExtension.Services
         }
 
         /// <summary>For a Deck that knows this PC, but not whether this is still its address.</summary>
-        private async Task<object> HandleIdentify(HttpListenerRequest request, string fingerprint)
+        private object HandleIdentify(JObject body, string fingerprint)
         {
-            var nonce = (await ReadBody(request)).GetValue("nonce")?.ToString();
+            var nonce = body.GetValue("nonce")?.ToString();
             if (!Handshake.IsHex(nonce, 32, 128)) throw new ArgumentException("nonce must be 32 to 128 hex characters");
             var hostId = _settings.HostId;
-            return new { hostId, hostName = HostInfo.Name, proof = Handshake.GetProof(_settings.BearerToken, nonce!, hostId, fingerprint) };
+            var proof = _decks.GetProof(body.GetValue("deckId")?.ToString(), nonce!, hostId, fingerprint)
+                ?? throw new UnknownDeckException();
+            return new { hostId, hostName = HostInfo.Name, proof };
         }
 
         private object HandlePairStatus(HttpListenerRequest request)
         {
-            var state = _pairing.Collect(request.QueryString["requestId"] ?? string.Empty);
-            return new
-            {
-                state = state.ToString().ToLowerInvariant(),
-                token = state == PairingState.Approved ? _settings.BearerToken : null
-            };
+            var state = _pairing.Collect(request.QueryString["requestId"] ?? string.Empty, out var approved);
+            if (approved == null) return new { state = state.ToString().ToLowerInvariant() };
+            var deck = _decks.Register(approved.DeckId, approved.DeviceName);
+            return new { state = "approved", deckId = deck.Id, token = deck.Token };
         }
 
-        private async Task<object> HandlePairCancel(HttpListenerRequest request)
+        private object HandlePairCancel(JObject body)
         {
-            var body = await ReadBody(request);
             _pairing.Cancel(body.GetValue("requestId")?.ToString() ?? string.Empty);
             return new { };
         }
@@ -490,8 +507,7 @@ namespace PlayniteDeckyExtension.Services
             if (string.IsNullOrEmpty(json)) return null;
             try
             {
-                return JsonConvert.DeserializeObject<FilterRequestDto>(json!, new JsonSerializerSettings
-                    { DateParseHandling = DateParseHandling.None, MaxDepth = 32 })
+                return JsonInput.Deserialize<FilterRequestDto>(json!, DateParseHandling.None)
                     ?? throw new ArgumentException("Invalid filter JSON");
             }
             catch (JsonException)
@@ -532,9 +548,8 @@ namespace PlayniteDeckyExtension.Services
             return presets.Select(preset => PresetMapper.ToDto(_playniteApi, preset)).ToList();
         }
 
-        private async Task<object> HandlePlay(HttpListenerRequest request)
+        private async Task<object> HandlePlay(JObject body)
         {
-            var body = await ReadBody(request);
             var game = FindGame(body.GetValue("gameId")?.ToString());
             var requestId = ReadRequestId(body);
             var display = ReadDisplay(body.GetValue("display"));
@@ -546,9 +561,8 @@ namespace PlayniteDeckyExtension.Services
             return await _launcher.Play(game, index, requestId, display, screenMode);
         }
 
-        private async Task<object> HandleQuit(HttpListenerRequest request, Game game)
+        private async Task<object> HandleQuit(JObject body, Game game)
         {
-            var body = await ReadBody(request);
             var force = body.GetValue("force");
             var runId = body.GetValue("runId");
             if (runId?.Type != JTokenType.String) throw new ArgumentException("runId is missing");
@@ -557,9 +571,9 @@ namespace PlayniteDeckyExtension.Services
             return new { };
         }
 
-        private async Task<object> HandleChooseWindow(HttpListenerRequest request, Game game)
+        private async Task<object> HandleChooseWindow(JObject body, Game game)
         {
-            var program = (await ReadBody(request)).GetValue("program");
+            var program = body.GetValue("program");
             if (program == null || program.Type == JTokenType.Null) return await _launcher.ChooseWindow(game, null);
             var name = program.Type == JTokenType.String ? program.ToString() : string.Empty;
             if (name.Length == 0 || name.Length > 200 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
@@ -618,13 +632,13 @@ namespace PlayniteDeckyExtension.Services
             return Guid.TryParse(value.ToString(), out _) ? value.ToString() : throw new ArgumentException("requestId must be a GUID");
         }
 
-        private static async Task<JObject> ReadBody(HttpListenerRequest request, bool optional = false)
+        private static JObject ReadBody(byte[] bytes, Encoding encoding, bool optional = false)
         {
-            using var reader = new StreamReader(request.InputStream, request.ContentEncoding);
+            using var reader = new StreamReader(new MemoryStream(bytes), encoding);
             try
             {
-                var body = await reader.ReadToEndAsync();
-                return optional && string.IsNullOrWhiteSpace(body) ? new JObject() : JObject.Parse(body);
+                var body = reader.ReadToEnd();
+                return optional && string.IsNullOrWhiteSpace(body) ? new JObject() : JsonInput.ReadObject(body);
             }
             catch (JsonException)
             {

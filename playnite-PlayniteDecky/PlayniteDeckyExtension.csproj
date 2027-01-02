@@ -5,26 +5,16 @@
     <Nullable>enable</Nullable>
     <OutputType>Library</OutputType>
     <OutputPath>bin\$(Configuration)\</OutputPath>
-    <Version>1.0.0</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net462" Version="1.0.3" PrivateAssets="All" />
-    <PackageReference Include="PlayniteSDK" Version="6.16.0" ExcludeAssets="runtime" />
-    <PackageReference Include="Newtonsoft.Json" Version="10.0.3" ExcludeAssets="runtime" />
-    <PackageReference Include="System.ValueTuple" Version="4.5.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net462" Version="[1.0.3]" PrivateAssets="All" />
+    <PackageReference Include="PlayniteSDK" Version="[6.16.0]" ExcludeAssets="runtime" />
+    <!-- Match Playnite 10's host assembly (10.0.0.0). JsonInput limits parsing depth. -->
+    <PackageReference Include="Newtonsoft.Json" Version="[10.0.3]" />
+    <PackageReference Include="System.ValueTuple" Version="[4.5.0]" />
   </ItemGroup>
-  <Target Name="RecordWindowsSetupHash" BeforeTargets="GetAssemblyAttributes">
-    <GetFileHash Files="..\setup-windows.ps1" Algorithm="SHA256">
-      <Output TaskParameter="Hash" PropertyName="WindowsSetupSha256" />
-    </GetFileHash>
-    <ItemGroup>
-      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-        <_Parameter1>WindowsSetupSha256</_Parameter1>
-        <_Parameter2>$(WindowsSetupSha256)</_Parameter2>
-      </AssemblyAttribute>
-    </ItemGroup>
-  </Target>
   <ItemGroup>
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
@@ -33,7 +23,23 @@
     <Reference Include="WindowsBase" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PlayniteDeckyExtension.Tests" />
     <None Update="extension.yaml" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\setup-windows.ps1" Link="setup-windows.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\setup-windows.ps1" Link="setup-windows.ps1" CopyToOutputDirectory="Always" />
   </ItemGroup>
+  <Target Name="HashWindowsSetupScript" BeforeTargets="GetAssemblyAttributes">
+    <GetFileHash Files="$(MSBuildProjectDirectory)/../setup-windows.ps1" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="WindowsSetupSha256" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="WindowsSetupSha256" Value="$(WindowsSetupSha256)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="ReadExtensionVersion" BeforeTargets="GetAssemblyVersion">
+    <PropertyGroup>
+      <ExtensionManifest>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/extension.yaml'))</ExtensionManifest>
+      <Version>$([System.Text.RegularExpressions.Regex]::Match('$(ExtensionManifest)', '(?m)^Version: *([0-9]+\.[0-9]+\.[0-9]+)\s*$').Groups[1].Value)</Version>
+    </PropertyGroup>
+    <Error Condition="'$(Version)' == ''" Text="extension.yaml must contain a three-part Version." />
+  </Target>
 </Project>

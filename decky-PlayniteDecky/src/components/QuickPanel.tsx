@@ -160,7 +160,7 @@ export default function QuickPanel() {
           </div>
           {status && (
             <div className="pnd-note">
-              {profile.use_ssl ? "Encrypted connection." : "Not encrypted. Select \"Set up Windows\" in the extension's settings in Playnite."}
+              {profile.secure ? "Encrypted connection." : "Pair with this PC again."}
             </div>
           )}
           {sunshine && !(sunshine.configured && sunshine.reachable) && sunshine.message && (

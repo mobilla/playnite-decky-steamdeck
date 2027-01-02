@@ -5,9 +5,8 @@ export interface Profile {
   name: string;
   host: string;
   port: number;
-  use_ssl: boolean;
   active: boolean;
-  /** Encrypted, and only this PC's certificate is accepted. */
+  /** The saved PC has a certificate pin and a per-Deck credential. */
   secure: boolean;
 }
 
@@ -133,10 +132,6 @@ export interface MoonlightStatus {
   path: string;
 }
 
-export const connectProfile = callable<
-  [name: string, host: string, port: number, token: string, useSsl: boolean],
-  Profile
->("connect_profile");
 export interface Pairing {
   state: "none" | "pending" | "approved" | "denied" | "expired";
   code?: string;
@@ -148,11 +143,10 @@ export interface FoundHost {
   name: string;
   host: string;
   port: number;
-  use_ssl: boolean;
 }
 
 export const findHosts = callable<[], FoundHost[]>("find_hosts");
-export const startPairing = callable<[host: string, port: number, useSsl: boolean], Pairing>("start_pairing");
+export const startPairing = callable<[host: string, port: number], Pairing>("start_pairing");
 export const getPairing = callable<[], Pairing>("get_pairing");
 export const checkPairing = callable<[], Pairing>("check_pairing");
 export const cancelPairing = callable<[], Pairing>("cancel_pairing");

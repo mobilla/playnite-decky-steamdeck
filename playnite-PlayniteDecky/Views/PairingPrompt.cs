@@ -50,7 +50,8 @@ namespace PlayniteDeckyExtension.Views
             window.Content = root;
 
             var answered = false;
-            var timer = new DispatcherTimer { Interval = session.ExpiresAt - DateTime.UtcNow };
+            var timeLeft = session.ExpiresAt - DateTime.UtcNow;
+            var timer = new DispatcherTimer { Interval = timeLeft > TimeSpan.Zero ? timeLeft : TimeSpan.Zero };
             timer.Tick += (s, e) => window.Close();
             Action cancel = () => window.Dispatcher.BeginInvoke(new Action(window.Close));
             session.Closed += cancel;

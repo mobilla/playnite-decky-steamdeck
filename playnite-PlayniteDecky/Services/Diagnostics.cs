@@ -39,7 +39,7 @@ namespace PlayniteDeckyExtension.Services
             Line("Time", $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
             Line("Server", server.IsRunning ? "running" : "stopped");
             Line("Server problem", server.Problem ?? "none");
-            Line("Encrypted", server.IsEncrypted);
+            Line("Encrypted", server.IsRunning);
             Line("Start with Playnite", settings.AutoStart);
             Line("Screen mode of the latest launch", screenMode ?? "none");
             Line("Wake on LAN adapters", HostInfo.WakeTargets().Length);

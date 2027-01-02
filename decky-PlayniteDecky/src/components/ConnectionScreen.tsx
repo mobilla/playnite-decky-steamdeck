@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ButtonItem, PanelSection, PanelSectionRow, TextField, ToggleField } from "@decky/ui";
 import {
-  cancelPairing, checkPairing, connectProfile, connectSavedProfile, findHosts, getPairing, startPairing,
+  cancelPairing, checkPairing, connectSavedProfile, findHosts, getPairing, startPairing,
   FoundHost, Pairing, Profile,
 } from "../backend/api";
 import { errorMessage } from "./errorMessage";
@@ -16,9 +16,7 @@ interface ConnectionScreenProps {
 export default function ConnectionScreen({ onConnected, profiles, initialError }: ConnectionScreenProps) {
   const [host, setHost] = useState("");
   const [port, setPort] = useState("19821");
-  const [useSsl, setUseSsl] = useState(true);
   const [advanced, setAdvanced] = useState(false);
-  const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(initialError);
   const [pairing, setPairing] = useState<Pairing>({ state: "none" });
@@ -49,17 +47,8 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
     }
   };
 
-  const pair = (host: string, port: number, useSsl: boolean) =>
-    run(async () => setPairing(await startPairing(host, port, useSsl)));
-  // The token is only sent without encryption if that was asked for, so this is not tried by itself.
-  const withToken = () => run(async () => {
-    try {
-      onConnected(await connectProfile("", host, Number(port), token, useSsl));
-    } catch (error) {
-      if (!useSsl) throw error;
-      throw new Error(`${errorMessage(error)} If "Set up Windows" was never used in the extension's settings on the PC, turn off Use HTTPS.`);
-    }
-  });
+  const pair = (host: string, port: number) =>
+    run(async () => setPairing(await startPairing(host, port)));
 
   useEffect(() => {
     void search();
@@ -123,20 +112,21 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
     <>
       {profiles.length > 0 && (
         <SavedPcs profiles={profiles} busy={busy} onDeleted={() => setError("")}
-          onConnect={profile => void run(async () => onConnected(await connectSavedProfile(profile.id)))} />
+          onConnect={profile => void run(async () => onConnected(await connectSavedProfile(profile.id)))}
+          onPair={profile => void pair(profile.host, profile.port)} />
       )}
       <PanelSection title="PCs on this network" spinner={searching}>
         {found.map(pc => (
           <PanelSectionRow key={pc.host}>
             <ButtonItem layout="below" disabled={busy} description={pc.host}
-              onClick={() => void pair(pc.host, pc.port, pc.use_ssl)}>
+              onClick={() => void pair(pc.host, pc.port)}>
               Pair with {pc.name}
             </ButtonItem>
           </PanelSectionRow>
         ))}
         {!searching && found.length === 0 && (
           <PanelSectionRow>
-            <div>No PCs found. Check that Playnite is running, or enter the address below.</div>
+            <div>No PCs found. Check that Playnite is running and Set up Windows has been completed, or enter the address below.</div>
           </PanelSectionRow>
         )}
         {errorRow}
@@ -152,8 +142,7 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
         </PanelSectionRow>
         <PanelSectionRow>
           <ButtonItem layout="below" disabled={busy || !host.trim()}
-            // Without HTTPS asked for, the backend takes whichever of the two the PC answers.
-            onClick={() => void pair(host, Number(port), false)}>
+            onClick={() => void pair(host, Number(port))}>
             {busy ? "Connecting…" : "Pair"}
           </ButtonItem>
         </PanelSectionRow>
@@ -161,24 +150,9 @@ export default function ConnectionScreen({ onConnected, profiles, initialError }
           <ToggleField label="Advanced" checked={advanced} onChange={setAdvanced} />
         </PanelSectionRow>
         {advanced && (
-          <>
-            <PanelSectionRow>
-              <TextField label="Port" mustBeNumeric value={port} onChange={event => setPort(event.target.value)} />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <TextField label="Token (instead of pairing)" bIsPassword value={token} onChange={event => setToken(event.target.value)} />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField label="Use HTTPS" description="For connecting with a token. Pairing finds this out by itself."
-                checked={useSsl} onChange={setUseSsl} />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={busy || !host.trim() || !token.trim()}
-                onClick={() => void withToken()}>
-                Connect with token
-              </ButtonItem>
-            </PanelSectionRow>
-          </>
+          <PanelSectionRow>
+            <TextField label="Port" mustBeNumeric value={port} onChange={event => setPort(event.target.value)} />
+          </PanelSectionRow>
         )}
       </PanelSection>
     </>

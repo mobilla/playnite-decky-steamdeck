@@ -40,7 +40,7 @@ namespace PlayniteDeckyExtension.Services
             {
                 // Playnite must still be able to save its settings meanwhile.
                 using (var file = new FileStream(Path.Combine(configurationPath, "config.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var reader = new JsonTextReader(new StreamReader(file)))
+                using (var reader = JsonInput.Open(new StreamReader(file)))
                 {
                     var value = JObject.Load(reader)["FuzzyMatchingInNameFilter"];
                     return value?.Type != JTokenType.Boolean || (bool)value;

@@ -6,6 +6,7 @@ import shlex
 import ssl
 import sys
 import unittest
+from uuid import uuid4
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch, MagicMock, AsyncMock
@@ -47,6 +48,8 @@ DEFAULTS = {**DISPLAY, "hdr": None, "bitrate": 0, "audio": "", "audioOnPc": None
 HOST_ID = "8e2f1c6e-6a6a-4f0d-9b5c-7a0d1f8b2c44"
 OTHER_ID = "11111111-6a6a-4f0d-9b5c-7a0d1f8b2c44"
 FINGERPRINT = "ab" * 32
+DECK_ID = "22222222-3333-4444-5555-666666666666"
+TOKEN = "12" * 32
 PRESET = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 
@@ -56,33 +59,40 @@ async def chunks(*parts):
 
 
 class TestProfile(unittest.TestCase):
-    def test_http_url(self):
-        p = Profile("1", "Test", "192.168.1.1", 19821, "token123", False)
-        self.assertEqual(p.base_url, "http://192.168.1.1:19821/api/v1")
-        self.assertEqual(p.headers()["Authorization"], "Bearer token123")
-        self.assertEqual(p.headers()["Content-Type"], "application/json")
+    def test_legacy_profiles_have_no_authorization_headers(self):
+        for use_ssl, fingerprint in ((False, ""), (True, ""), (False, FINGERPRINT)):
+            p = Profile("1", "Test", "192.168.1.1", 19821, "token123", use_ssl,
+                        fingerprint=fingerprint, deck_id=DECK_ID)
+            self.assertEqual(p.base_url, "https://192.168.1.1:19821/api/v1")
+            self.assertEqual(p.headers(), {"Content-Type": "application/json"})
 
-    def test_https_url(self):
-        p = Profile("1", "Test", "host.local", 443, "token456", True)
+    def test_paired_https_profile_only_authorizes_private_routes(self):
+        p = Profile("1", "Test", "host.local", 443, TOKEN, True, fingerprint=FINGERPRINT, deck_id=DECK_ID)
         self.assertEqual(p.base_url, "https://host.local:443/api/v1")
+        self.assertEqual(p.headers()["Authorization"], f"Bearer {TOKEN}")
+        self.assertEqual(p.headers()["X-Playnite-Deck-Id"], DECK_ID)
+        self.assertNotIn("Authorization", p.headers(public=True))
 
 
 class TestDiscovery(unittest.TestCase):
-    reply = b'{"service":"playnite-decky","name":"GAMING-PC","port":19821,"useSsl":false}'
+    reply = b'{"service":"playnite-decky","name":"GAMING-PC","port":19821,"useSsl":true}'
 
     def test_accepts_a_reply_from_the_local_network(self):
         self.assertEqual(
             _parse_discovery_reply(self.reply, "192.168.1.20"),
-            {"name": "GAMING-PC", "host": "192.168.1.20", "port": 19821, "use_ssl": False, "host_id": ""},
+            {"name": "GAMING-PC", "host": "192.168.1.20", "port": 19821, "use_ssl": True, "host_id": ""},
         )
         with_id = self.reply[:-1] + b',"hostId":"%s"}'
         self.assertEqual(_parse_discovery_reply(with_id % HOST_ID.upper().encode(), "192.168.1.20")["host_id"], HOST_ID)
         self.assertEqual(_parse_discovery_reply(with_id % b"../x", "192.168.1.20")["host_id"], "")
 
+    def test_ignores_http_advertisements(self):
+        self.assertIsNone(_parse_discovery_reply(self.reply.replace(b"true", b"false"), "192.168.1.20"))
+
     def test_ignores_public_senders_and_malformed_replies(self):
         self.assertIsNone(_parse_discovery_reply(self.reply, "8.8.8.8"))
-        for data in (b"nonsense", b"[]", b'{"service":"other","name":"x","port":1,"useSsl":false}',
-                     b'{"service":"playnite-decky","name":"x","port":"1","useSsl":false}'):
+        for data in (b"nonsense", b"[]", b'{"service":"other","name":"x","port":1,"useSsl":true}',
+                     b'{"service":"playnite-decky","name":"x","port":"1","useSsl":true}'):
             self.assertIsNone(_parse_discovery_reply(data, "192.168.1.20"), data)
 
 
@@ -92,16 +102,16 @@ class TestPlayniteBackend(unittest.TestCase):
         self.tmpdir = Path(temp)
         self.backend = PlayniteBackend(temp)
 
-    def test_add_profile(self):
-        p = self.backend.add_profile("Home", "192.168.1.10", 19821, "tok", False)
+    def test_remember_profile(self):
+        p = save_profile(self.backend, "Home", "192.168.1.10", 19821, "tok")
         self.assertEqual(p.name, "Home")
         self.assertEqual(p.host, "192.168.1.10")
         self.assertIn(p.id, [x["id"] for x in self.backend.get_profiles()])
         self.assertEqual(self.backend.active_profile_id, p.id)
 
     def test_set_active_profile(self):
-        p1 = self.backend.add_profile("A", "1.1.1.1", 1, "t", False)
-        p2 = self.backend.add_profile("B", "2.2.2.2", 2, "t", False)
+        p1 = save_profile(self.backend, "A", "1.1.1.1", 1, "t")
+        p2 = save_profile(self.backend, "B", "2.2.2.2", 2, "t")
         self.backend.set_active_profile(p1.id)
         self.assertEqual(self.backend.active_profile_id, p1.id)
         active = self.backend.get_active_profile()
@@ -109,13 +119,13 @@ class TestPlayniteBackend(unittest.TestCase):
         self.assertEqual(active.name, "A")
 
     def test_get_profiles(self):
-        self.backend.add_profile("X", "x", 1, "t", False)
+        save_profile(self.backend, "X", "x", 1, "t")
         profiles = self.backend.get_profiles()
         self.assertEqual(len(profiles), 1)
         self.assertTrue(profiles[0]["active"])
 
     def test_persistence(self):
-        self.backend.add_profile("P", "p", 9, "t", True)
+        save_profile(self.backend, "P", "p", 9, "t")
         backend2 = PlayniteBackend(str(self.tmpdir))
         self.assertEqual(len(backend2.profiles), 1)
         self.assertEqual(backend2.profiles[list(backend2.profiles.keys())[0]].name, "P")
@@ -129,67 +139,56 @@ class TestPlayniteBackend(unittest.TestCase):
             asyncio.run(self.backend.fetch_status())
 
 
-def trusted(backend):
-    """For tests about something else: every PC proves that it knows the token."""
-    return patch.object(backend, "_identify", AsyncMock(side_effect=lambda profile, timeout=10: profile))
+def save_profile(backend, name, host, port, token, **changes):
+    profile = Profile(str(uuid4()), name, host, port, token, True, fingerprint=FINGERPRINT, deck_id=DECK_ID)
+    profile = profile.changed(**changes)
+    backend._save_profiles({**backend.profiles, profile.id: profile}, profile.id)
+    return profile
 
 
 class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.backend = PlayniteBackend(self.enterContext(TemporaryDirectory()))
         self.response = MagicMock(status=200, content_type="application/json")
-        self.response.json = AsyncMock()
+        self.response.payload = {}
+        self.response.content.iter_chunked = lambda size: chunks(json.dumps(self.response.payload).encode())
         self.session = self.enterContext(patch("backend.src.main.aiohttp.ClientSession")).return_value.__aenter__.return_value
         self.session.request = MagicMock()
         self.session.request.return_value.__aenter__.return_value = self.response
-        self.enterContext(trusted(self.backend))
+        self.enterContext(patch("backend.src.main.read_fingerprint", AsyncMock(return_value=FINGERPRINT)))
 
     async def test_failed_connection_keeps_saved_active_profile(self):
-        saved = self.backend.add_profile("Saved", "saved", 19821, "working")
+        saved = save_profile(self.backend, "Saved", "saved", 19821, "working")
+        new = save_profile(self.backend, "New", "new", 19821, "revoked")
+        self.backend.set_active_profile(saved.id)
         self.response.status = 401
-        self.response.json.return_value = {"error": "Invalid token"}
-        with self.assertRaisesRegex(RuntimeError, "does not accept that token"), patch.object(
-                self.backend, "_prove", AsyncMock(return_value=None)):
-            await self.backend.connect_profile("New", "new", 19821, "wrong", False)
-
+        with self.assertRaisesRegex(RuntimeError, "Pair with it again"):
+            await self.backend.connect_saved_profile(new.id)
         reloaded = PlayniteBackend(self.backend.runtime_dir)
         self.assertEqual(self.backend.active_profile_id, saved.id)
         self.assertEqual(reloaded.active_profile_id, saved.id)
-        self.assertEqual(len(reloaded.get_profiles()), 1)
+        self.assertEqual(len(reloaded.get_profiles()), 2)
 
     async def test_an_old_extension_is_told_to_update(self):
-        for reply in ({"status": "ok"}, {"status": "ok", "apiVersion": 3}, {"status": "ok", "apiVersion": "2"}):
-            self.response.json.return_value = reply
+        save_profile(self.backend, "Old", "old", 19821, "token")
+        for reply in ({"status": "ok"}, {"status": "ok", "apiVersion": 4}, {"status": "ok", "apiVersion": "5"}):
+            self.response.payload = reply
             with self.assertRaisesRegex(ValueError, "Update the Playnite extension on your PC"):
-                await self.backend.connect_profile("Old", "old", 19821, "token", False)
-        self.assertEqual(self.backend.get_profiles(), [])
-        self.backend.add_profile("Old", "old", 19821, "token")
-        with self.assertRaisesRegex(ValueError, "Update the Playnite extension"):
-            await self.backend.fetch_status()
-
-    async def test_reconnecting_to_same_host_updates_profile_and_hides_token(self):
-        saved = self.backend.add_profile("Saved", "saved", 19821, "old")
-        self.response.json.return_value = {"status": "ok", "apiVersion": 4}
-        connected = await self.backend.connect_profile("Updated", "saved", 19821, "new", False)
-        self.assertEqual(connected["id"], saved.id)
-        self.assertNotIn("token", connected)
-        self.assertEqual(len(self.backend.get_profiles()), 1)
-        reloaded = PlayniteBackend(self.backend.runtime_dir)
-        self.assertEqual(reloaded.get_active_profile().token, "new")
+                await self.backend.fetch_status()
 
     async def test_library_passes_search_and_preset_and_raises_on_http_error(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
         self.response.status = 404
-        self.response.json.return_value = {"error": "Preset not found"}
+        self.response.payload = {"error": "Preset not found"}
         with self.assertRaisesRegex(RuntimeError, "Preset not found"):
             await self.backend.fetch_library({"page": 2, "q": "Portal & co", "presetId": PRESET})
         args, kwargs = self.session.request.call_args
-        self.assertEqual(args, ("GET", "http://saved:19821/api/v1/games"))
+        self.assertEqual(args, ("GET", "https://saved:19821/api/v1/games"))
         self.assertEqual(kwargs["params"], {"page": "2", "pageSize": "60", "q": "Portal & co", "presetId": PRESET})
         self.assertFalse(kwargs["allow_redirects"])
 
     async def test_ids_are_checked_before_they_reach_a_path(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
         for call in (self.backend.fetch_game("../settings"), self.backend.fetch_actions(GAME + "/x"),
                      self.backend.start_play("1"), self.backend.fetch_image("..", "cover", "c", 300)):
             with self.assertRaisesRegex(ValueError, "not valid"):
@@ -197,15 +196,15 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         self.session.request.assert_not_called()
 
     async def test_play_sends_the_action_only_when_one_was_chosen(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
-        self.response.json.return_value = {"state": "starting"}
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
+        self.response.payload = {"state": "starting"}
         await self.backend.start_play(GAME)
         self.assertEqual(self.session.request.call_args.kwargs["json"], {"gameId": GAME, "display": DISPLAY, "screenMode": "resize"})
         await self.backend.start_play(GAME, 0)
         self.assertEqual(self.session.request.call_args.kwargs["json"], {"gameId": GAME, "display": DISPLAY, "screenMode": "resize", "actionIndex": 0})
 
     async def test_images_are_fetched_once_per_cover_id(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
         self.response.content_type = "image/jpeg"
         self.response.content_length = 3
         self.response.content.iter_chunked = lambda size: chunks(b"j", b"pg")
@@ -217,7 +216,7 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.request.call_count, 2)
 
     async def test_an_oversized_image_is_dropped_while_it_is_still_arriving(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
         self.response.content_type = "image/jpeg"
         self.response.content_length = None
         sent = []
@@ -233,8 +232,8 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sent), 129)  # just past 8 MiB in 64 KiB pieces
 
     async def test_play_cancel_and_stream_now_carry_the_request_id(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
-        self.response.json.return_value = {"state": "starting"}
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
+        self.response.payload = {"state": "starting"}
         await self.backend.start_play(GAME, None, PRESET)
         self.assertEqual(self.session.request.call_args.kwargs["json"], {"gameId": GAME, "display": DISPLAY, "screenMode": "resize", "requestId": PRESET})
         for call, path in ((self.backend.cancel_play, "cancel"), (self.backend.stream_now, "stream-now")):
@@ -247,37 +246,53 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
                 await call("abc")
 
     async def test_a_game_without_an_image_is_not_an_error(self):
-        self.backend.add_profile("Saved", "saved", 19821, "working")
+        save_profile(self.backend, "Saved", "saved", 19821, "working")
         self.response.status = 404
         self.assertEqual(await self.backend.fetch_image(GAME, "cover", "v1", 320), "")
 
+    async def test_authenticated_json_is_bounded_while_streaming(self):
+        save_profile(self.backend, "Saved", "saved", 19821, TOKEN)
+        consumed = []
+
+        async def response_chunks(size):
+            for part in (b'{"name":"', b'x' * 40, b'x' * 40, b'"}'):
+                consumed.append(len(part))
+                yield part
+
+        self.response.content.iter_chunked = response_chunks
+        with patch("backend.src.main.MAX_AUTHENTICATED_JSON_BYTES", 64):
+            with self.assertRaisesRegex(RuntimeError, "unexpected reply"):
+                await self.backend.fetch_presets()
+        self.assertEqual(consumed, [9, 40, 40])
+
     async def test_pairing_saves_token_only_after_approval(self):
         request = self.enterContext(patch.object(self.backend, "_request", AsyncMock()))
-        started = {"requestId": "abc", "nonce": "22" * 32, "hostName": "GAMING-PC", "hostId": HOST_ID}
+        started = {"requestId": "abc", "nonce": "22" * 32, "hostName": "GAMING-PC", "hostId": HOST_ID, "apiVersion": 5}
         request.side_effect = [started, {}]
-        shown = await self.backend.start_pairing("PC", 19821, False)
+        shown = await self.backend.start_pairing("PC", 19821)
         first, second = [call.kwargs["json"] for call in request.call_args_list]
         self.assertEqual(first["commitment"], hashlib.sha256(second["nonce"].encode()).hexdigest())
         self.assertNotIn(second["nonce"], json.dumps(first))
-        self.assertEqual(shown, {"state": "pending", "code": pairing_code("abc", second["nonce"], "22" * 32, ""), "host": "pc"})
+        self.assertEqual(shown, {"state": "pending", "code": pairing_code("abc", second["nonce"], "22" * 32, FINGERPRINT), "host": "pc"})
 
         request.side_effect = [{"state": "pending", "token": None}]
         self.assertEqual((await self.backend.check_pairing())["state"], "pending")
         self.assertEqual(self.backend.get_profiles(), [])
 
-        request.side_effect = [{"state": "approved", "token": "secret"}]
+        request.side_effect = [{"state": "approved", "token": TOKEN, "deckId": second["deckId"]}]
         result = await self.backend.check_pairing()
         self.assertEqual(result["state"], "approved")
         self.assertNotIn("token", result["profile"])
         self.assertEqual((result["profile"]["name"], result["profile"]["host"]), ("GAMING-PC", "pc"))
         saved = PlayniteBackend(self.backend.runtime_dir).get_active_profile()
-        self.assertEqual((saved.token, saved.host_id), ("secret", HOST_ID))
+        self.assertEqual((saved.token, saved.host_id, saved.deck_id), (TOKEN, HOST_ID, second["deckId"]))
+        self.assertNotIn("deckId", result["profile"])
         self.assertEqual((await self.backend.check_pairing())["state"], "none")
 
     async def test_denied_pairing_saves_nothing(self):
         request = self.enterContext(patch.object(self.backend, "_request", AsyncMock()))
-        request.side_effect = [{"requestId": "abc", "nonce": "22" * 32, "hostId": HOST_ID}, {}]
-        await self.backend.start_pairing("pc", 19821, False)
+        request.side_effect = [{"requestId": "abc", "nonce": "22" * 32, "hostId": HOST_ID, "apiVersion": 5}, {}]
+        await self.backend.start_pairing("pc", 19821)
         request.side_effect = [{"state": "denied", "token": None}]
         self.assertEqual((await self.backend.check_pairing())["state"], "denied")
         self.assertEqual(self.backend.get_profiles(), [])
@@ -287,15 +302,15 @@ class TestConnectionAndLibrary(unittest.IsolatedAsyncioTestCase):
         request = self.enterContext(patch.object(self.backend, "_request", AsyncMock()))
         request.side_effect = [{"requestId": "abc", "code": "0421", "hostName": "PC"}, {}]
         with self.assertRaisesRegex(RuntimeError, "Update the Playnite extension"):
-            await self.backend.start_pairing("pc", 19821, False)
+            await self.backend.start_pairing("pc", 19821)
         self.assertEqual(request.call_args.args[2], "/pair/cancel")
         request.side_effect = AddressError("no", "refused")
         with self.assertRaisesRegex(RuntimeError, "Update the Playnite extension"):
-            await self.backend.start_pairing("pc", 19821, False)
+            await self.backend.start_pairing("pc", 19821)
         for bad in ({"nonce": "2"}, {"nonce": 5}, {"hostId": "x"}, {"requestId": "a\nb"}):
-            request.side_effect = [{"requestId": "abc", "nonce": "22" * 32, "hostId": HOST_ID, **bad}]
+            request.side_effect = [{"requestId": "abc", "nonce": "22" * 32, "hostId": HOST_ID, "apiVersion": 5, **bad}]
             with self.assertRaisesRegex(RuntimeError, "unexpected pairing reply"):
-                await self.backend.start_pairing("pc", 19821, False)
+                await self.backend.start_pairing("pc", 19821)
         self.assertEqual(self.backend.get_pairing(), {"state": "none"})
 
 
@@ -337,9 +352,10 @@ FQIhANlfaE6IuYWejcYqwjOsL1G735sd9Ig4QHaUsb7pEFJT
 class FakePC:
     """The extension's side, on a real port. seen holds everything that reached it in the clear."""
 
-    def __init__(self, certificate="", token="token", host_id=HOST_ID, version=4):
+    def __init__(self, certificate="", token=TOKEN, host_id=HOST_ID, version=5):
         self.certificate, self.token, self.host_id, self.version = certificate, token, host_id, version
         self.seen = b""
+        self.deck_id = DECK_ID
         self.pairing = {}
         self.fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(
             certificate[certificate.index("-----BEGIN CERT"):])).hexdigest() if certificate else ""
@@ -374,6 +390,8 @@ class FakePC:
             self.seen += body
             method, target, _ = lines[0].split(" ")
             status, answer = self.answer(target.partition("?")[0], headers.get("authorization"), json.loads(body or b"{}"))
+            if headers.get("authorization") and headers.get("x-playnite-deck-id") != self.deck_id:
+                status, answer = 401, {"error": "Unknown Deck"}
             data = json.dumps(answer).encode()
             writer.write(f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {len(data)}\r\n"
                          "Connection: close\r\n\r\n".encode() + data)
@@ -386,18 +404,22 @@ class FakePC:
     def answer(self, path, authorization, body):
         path = path.removeprefix("/api/v1")
         if path == "/identify":
+            if body.get("deckId") != self.deck_id:
+                return 401, {"error": "Pair with this PC again."}
             return 200, {"hostId": self.host_id, "hostName": "PC",
-                         "proof": identity_proof(self.token, body["nonce"], self.host_id, self.fingerprint)}
+                         "proof": identity_proof(self.token, self.deck_id, body["nonce"], self.host_id, self.fingerprint)}
         if path == "/pair/request":
             self.pairing = {"commitment": body["commitment"]}
-            return 200, {"requestId": "ABC", "nonce": "22" * 32, "hostName": "PC", "hostId": self.host_id}
+            return 200, {"requestId": "ABC", "nonce": "22" * 32, "hostName": "PC", "hostId": self.host_id, "apiVersion": self.version}
         if path == "/pair/confirm":
             if hashlib.sha256(body["nonce"].encode()).hexdigest() != self.pairing["commitment"]:
                 return 400, {"error": "The codes do not belong together"}
             self.pairing["code"] = pairing_code("ABC", body["nonce"], "22" * 32, self.fingerprint)
+            self.pairing["deck_id"] = body["deckId"]
             return 200, {}
         if path == "/pair/status":
-            return 200, {"state": "approved", "token": self.token}
+            self.deck_id = self.pairing["deck_id"]
+            return 200, {"state": "approved", "token": self.token, "deckId": self.deck_id}
         if path == "/pair/cancel":
             return 200, {}
         if authorization != f"Bearer {self.token}":
@@ -416,10 +438,8 @@ class TestContract(unittest.TestCase):
         self.assertEqual(hashlib.sha256(deck.encode()).hexdigest(), "3138bb9bc78df27c473ecfd1410f7bd45ebac1f59cf3ff9cfe4db77aab7aedd3")
 
     def test_identity_proof(self):
-        self.assertEqual(identity_proof("token", "11" * 32, HOST_ID, FINGERPRINT),
-                         "1aea52d98d4666c8361fa9d962d893749424d9390766eab969c5e18c8910ea64")
-        self.assertEqual(identity_proof("token", "11" * 32, HOST_ID, ""),
-                         "4e60cce3ac8f47a8735471459fa3b5e1f1821cf4710408819273f2e67dcb204d")
+        self.assertEqual(identity_proof("token", DECK_ID, "11" * 32, HOST_ID, FINGERPRINT),
+                         "0ef02e2eb61e56047fb6fc2e86d2963413b0001fdfd02606308fa044bbfcc064")
 
 
 @unittest.skipIf(aiohttp is None, "needs aiohttp")
@@ -441,19 +461,22 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
         await pc.stop()
         return pc.port
 
-    def save(self, port, token="token", **options):
-        profile = self.backend.add_profile("PC", "127.0.0.1", port, token)
-        self.backend._replace(profile, profile.changed(**options))
-        return self.backend.get_active_profile()
+    def save(self, port, token=TOKEN, **options):
+        options.setdefault("fingerprint", FakePC(CERTIFICATE).fingerprint)
+        return save_profile(self.backend, "PC", "127.0.0.1", port, token, **options)
 
     async def test_the_certificate_is_read_without_blocking_or_waiting_long(self):
         pc = await self.pc(CERTIFICATE)
         self.assertEqual(await read_fingerprint("127.0.0.1", pc.port), pc.fingerprint)
         self.assertEqual(pc.seen, b"")
-        mute = await asyncio.start_server(lambda reader, writer: None, "127.0.0.1", 0)
-        with self.assertRaisesRegex(AddressError, "timed out"):
-            await read_fingerprint("127.0.0.1", mute.sockets[0].getsockname()[1], timeout=0.2)
-        mute.close()
+        async def ignore(reader, writer):
+            await reader.read()
+            writer.close()
+            await writer.wait_closed()
+
+        async with await asyncio.start_server(ignore, "127.0.0.1", 0) as mute:
+            with self.assertRaisesRegex(AddressError, "timed out"):
+                await read_fingerprint("127.0.0.1", mute.sockets[0].getsockname()[1], timeout=0.2)
 
     async def test_another_certificate_never_gets_the_token(self):
         impostor = await self.pc(OTHER_CERTIFICATE)
@@ -473,98 +496,45 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
         self.save(right.port, fingerprint=right.fingerprint)
         self.assertEqual((await self.backend.fetch_status())["status"], "ok")
 
-    async def test_an_unknown_certificate_is_not_trusted_without_a_pin(self):
-        pc = await self.pc(OTHER_CERTIFICATE, token="another")
-        self.save(pc.port, "secret-token", use_ssl=True)
-        with self.assertRaisesRegex(RuntimeError, "no longer accepts this Deck"):
-            await self.backend.fetch_status()
-        with self.assertRaisesRegex(RuntimeError, "does not accept that token"):
-            await self.backend.connect_profile("", "127.0.0.1", pc.port, "secret-token", True)
-        self.assertNotIn(b"secret-token", pc.seen)
-        # A proof pins the old profile.
-        self.save(pc.port, "another", use_ssl=True)
-        await self.backend.fetch_status()
-        self.assertEqual(self.backend.get_active_profile().fingerprint, pc.fingerprint)
+    async def test_unpinned_profile_never_connects_even_if_the_token_matches(self):
+        pc = await self.pc(CERTIFICATE)
+        for use_ssl in (True, False):
+            self.save(pc.port, fingerprint="", use_ssl=use_ssl)
+            for call in (self.backend.fetch_status, self.backend.fetch_presets, self.backend.get_play):
+                with self.assertRaisesRegex(RuntimeError, "Pair with PC again"):
+                    await call()
+        self.assertEqual(pc.seen, b"")
 
-    async def test_plain_http_gets_the_token_only_after_a_proof(self):
-        stranger = await self.pc(token="other", host_id=OTHER_ID)
-        self.save(stranger.port, "secret-token", host_id=HOST_ID)
-        with self.assertRaisesRegex(RuntimeError, "no longer accepts this Deck"):
-            await self.backend.fetch_status()
-        with self.assertRaisesRegex(RuntimeError, "does not accept that token"):
-            await self.backend.connect_profile("", "127.0.0.1", stranger.port, "secret-token", False)
-        self.assertIn(b"/identify", stranger.seen)
-        self.assertNotIn(b"secret-token", stranger.seen)
-        # From before there was a proof. It answers every request without a token like this.
-        stranger.answer = lambda *arguments: (401, {"error": "Missing or invalid bearer token"})
-        with self.assertRaisesRegex(RuntimeError, "Update the Playnite extension"):
-            await self.backend.fetch_status()
-        self.assertNotIn(b"secret-token", stranger.seen)
-
-    async def test_no_other_request_leaks_the_token_after_a_failed_proof(self):
-        for certificate in ("", OTHER_CERTIFICATE):
-            stranger = await self.pc(certificate, token="other", host_id=OTHER_ID)
-            self.save(stranger.port, "secret-token", host_id=HOST_ID, use_ssl=bool(certificate))
-            with self.assertRaises(RuntimeError):
-                await self.backend.fetch_status()
-            for call in (self.backend.get_play, self.backend.fetch_presets, self.backend.save_diagnostics,
-                         lambda: self.backend.fetch_image(GAME, "cover", "v1", 320)):
-                try:
-                    with patch.object(self.backend, "user_home", Path(self.directory)):
-                        await call()
-                except RuntimeError:
-                    pass
-            self.assertIn(b"/identify", stranger.seen)
-            self.assertNotIn(b"secret-token", stranger.seen)
-
-    async def test_a_proof_lasts_a_while_and_ends_with_the_first_failure(self):
-        pc = await self.pc()
-        self.save(pc.port, host_id=HOST_ID)
-        for _ in range(3):
-            await self.backend.fetch_presets()
-        self.assertEqual(pc.seen.count(b"/identify"), 1)
-        with patch("backend.src.main.PROOF_SECONDS", -1):
-            self.backend._proofs.clear()
-            await self.backend.fetch_presets()
-            await self.backend.fetch_presets()
-        self.assertEqual(pc.seen.count(b"/identify"), 3)
-        await self.backend.fetch_presets()
-        # The PC goes away, and something else gets its address.
-        await pc.stop()
-        with self.assertRaises(RuntimeError):
-            await self.backend.fetch_presets()
-        stranger = await self.pc(token="other", port=pc.port)
-        with self.assertRaises(RuntimeError):
-            await self.backend.fetch_presets()
-        self.assertNotIn(b"authorization", stranger.seen.lower())
-
-    async def test_a_typed_token_is_not_sent_in_the_clear_to_a_pc_known_as_secure(self):
+    async def test_manually_entered_plain_http_address_is_never_used_for_pairing(self):
         plain = await self.pc()
-        self.save(await self.closed_port(), host_id=HOST_ID, fingerprint=FINGERPRINT)
-        with self.assertRaisesRegex(RuntimeError, "saved with a secure connection"):
-            await self.backend.connect_profile("", "127.0.0.1", plain.port, "token", False)
-        self.assertNotIn(b"authorization", plain.seen.lower())
+        with self.assertRaisesRegex(AddressError, "Set up Windows"):
+            await self.backend.start_pairing("127.0.0.1", plain.port)
+        self.assertNotIn(b"/api/v1", plain.seen)
+        self.assertEqual(self.backend.get_profiles(), [])
 
-    async def test_learning_who_a_pc_is_does_not_replace_the_search(self):
-        pc = await self.pc()
-        old = await self.pc()
-        answer = old.answer
-        old.answer = lambda path, *rest: answer(path, *rest) if path.endswith("/identify") else (401, {"error": "no"})
-        self.save(old.port)
-        self.discover.return_value = [pc.found]
-        await self.backend.fetch_status()
-        self.assertEqual(self.backend.get_active_profile().port, pc.port)
+    async def test_revoked_deck_is_told_to_pair_again_and_identify_never_sends_a_token(self):
+        pc = await self.pc(CERTIFICATE)
+        saved = self.save(pc.port, host_id=HOST_ID)
+        pc.deck_id = OTHER_ID
+        with self.assertRaisesRegex(AddressError, "Pair with it again"):
+            await self.backend._identify(saved)
+        self.assertIn(DECK_ID.encode(), pc.seen)
+        self.assertNotIn(TOKEN.encode(), pc.seen)
+        self.assertNotIn(b"authorization", pc.seen.lower())
+        with self.assertRaisesRegex(AddressError, "Pair with it again"):
+            await self.backend.fetch_status()
+        self.discover.assert_not_called()
 
     async def test_a_known_pc_is_not_saved_again_with_every_status(self):
-        pc = await self.pc()
+        pc = await self.pc(CERTIFICATE)
         saved = self.save(pc.port, host_id=HOST_ID)
         await self.backend.fetch_status()
         self.assertIs(self.backend.get_active_profile(), saved)
 
     async def test_a_slow_connection_does_not_undo_a_later_choice(self):
-        pc = await self.pc()
+        pc = await self.pc(CERTIFICATE)
         first = self.save(pc.port, host_id=HOST_ID)
-        second = self.backend.add_profile("B", "b", 1, "t")
+        second = save_profile(self.backend, "B", "b", 1, "t")
         self.backend.set_active_profile(first.id)
         check = self.backend._check_status
 
@@ -579,104 +549,111 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
 
     async def test_pairing_pins_the_certificate(self):
         pc = await self.pc(CERTIFICATE)
-        # http, as the address was typed or found before the setup ran.
-        shown = await self.backend.start_pairing("127.0.0.1", pc.port, False)
+        shown = await self.backend.start_pairing("127.0.0.1", pc.port)
         self.assertEqual(shown["code"], pc.pairing["code"])
         self.assertEqual((await self.backend.check_pairing())["profile"]["secure"], True)
         reloaded = PlayniteBackend(self.directory).get_active_profile()
         self.assertEqual((reloaded.fingerprint, reloaded.host_id, reloaded.use_ssl), (pc.fingerprint, HOST_ID, True))
         self.assertNotIn(b"authorization", pc.seen.lower())
         # Changed between the first request and the rest.
-        await self.backend.start_pairing("127.0.0.1", pc.port, True)
+        await self.backend.start_pairing("127.0.0.1", pc.port)
         await pc.stop()
         impostor = await self.pc(OTHER_CERTIFICATE, port=pc.port)
         with self.assertRaisesRegex(RuntimeError, "has changed"):
             await self.backend.check_pairing()
         self.assertEqual(impostor.seen, b"")
 
-    async def test_a_token_that_was_typed_in_also_pins(self):
-        pc = await self.pc(CERTIFICATE)
-        for use_ssl in (True, False):
-            connected = await self.backend.connect_profile("", "127.0.0.1", pc.port, "token", use_ssl)
-            self.assertTrue(connected["secure"])
-        self.assertEqual(len(self.backend.profiles), 1)
-        plain = await self.pc()
-        with self.assertRaisesRegex(RuntimeError, "saved with a secure connection"):
-            await self.backend.connect_profile("", "127.0.0.1", plain.port, "token", False)
-        self.assertEqual(self.backend.get_active_profile().fingerprint, pc.fingerprint)
-
     async def test_a_pc_with_a_new_address_is_found_and_keeps_what_was_saved_for_it(self):
-        for certificate in ("", CERTIFICATE):
-            pc = await self.pc(certificate)
-            saved = self.save(await self.closed_port(), host_id=HOST_ID, fingerprint=pc.fingerprint)
-            kept = self.backend.save_filter({"name": "RPGs"})
-            impostor = await self.pc(certificate and OTHER_CERTIFICATE, token="guess")
-            other = await self.pc(certificate, host_id=OTHER_ID)
-            self.discover.return_value = [impostor.found, other.found, pc.found]
-            connected = await self.backend.connect_saved_profile(saved.id)
-            self.assertEqual((connected["id"], connected["port"], connected["active"]), (saved.id, pc.port, True))
-            self.assertEqual(self.backend.get_saved_filters(), [kept])
-            self.assertEqual(PlayniteBackend(self.directory).get_active_profile().port, pc.port)
-            self.assertFalse(self.backend.unreachable)
-            self.assertNotIn(b"authorization", impostor.seen.lower())
-            self.assertEqual(other.seen, b"")
+        pc = await self.pc(CERTIFICATE)
+        saved = self.save(await self.closed_port(), host_id=HOST_ID)
+        kept = self.backend.save_filter({"name": "RPGs"})
+        impostor = await self.pc(OTHER_CERTIFICATE, token="guess")
+        other = await self.pc(CERTIFICATE, host_id=OTHER_ID)
+        self.discover.return_value = [impostor.found, other.found, pc.found]
+        connected = await self.backend.connect_saved_profile(saved.id)
+        self.assertEqual((connected["id"], connected["port"], connected["active"]), (saved.id, pc.port, True))
+        self.assertEqual(self.backend.get_saved_filters(), [kept])
+        self.assertEqual(PlayniteBackend(self.directory).get_active_profile().port, pc.port)
+        self.assertFalse(self.backend.unreachable)
+        self.assertEqual((impostor.seen, other.seen), (b"", b""))
+        proof_request = pc.seen.split(b"GET /api/v1/status", 1)[0]
+        self.assertIn(b"/identify", proof_request)
+        self.assertNotIn(TOKEN.encode(), proof_request)
 
-    async def test_another_pc_at_the_saved_address(self):
-        other = await self.pc(token="other", host_id=OTHER_ID)
-        pc = await self.pc()
+    async def test_another_pc_at_the_saved_address_becomes_a_second_pc_if_paired(self):
+        other = await self.pc(OTHER_CERTIFICATE, host_id=OTHER_ID)
+        pc = await self.pc(CERTIFICATE)
         saved = self.save(other.port, host_id=HOST_ID)
-        with self.assertRaisesRegex(RuntimeError, "no longer accepts this Deck. Pair with it again"):
+        with self.assertRaisesRegex(RuntimeError, "certificate of PC has changed"):
             await self.backend.fetch_status()
-        # Paired with, it becomes a second PC.
-        await self.backend.start_pairing("127.0.0.1", other.port, False)
+        await self.backend.start_pairing("127.0.0.1", other.port)
         self.assertNotEqual((await self.backend.check_pairing())["profile"]["id"], saved.id)
-        self.assertEqual(self.backend.profiles[saved.id].token, "token")
+        self.assertEqual(self.backend.profiles[saved.id].token, TOKEN)
         self.discover.return_value = [pc.found]
         self.assertEqual((await self.backend.connect_saved_profile(saved.id))["port"], pc.port)
         self.assertEqual(len(self.backend.profiles), 2)
 
-    async def test_an_old_http_profile_follows_the_pc_to_https(self):
+    async def test_legacy_http_profile_keeps_settings_and_id_when_paired_again(self):
         pc = await self.pc(CERTIFICATE)
         saved = self.save(pc.port)
-        self.assertEqual((saved.host_id, saved.fingerprint), ("", ""))
-        await self.backend.fetch_status()
-        now = self.backend.get_active_profile()
-        self.assertEqual((now.id, now.port, now.fingerprint, now.host_id), (saved.id, pc.port, pc.fingerprint, HOST_ID))
-        # And never back.
-        await pc.stop()
-        plain = await self.pc(port=pc.port)
-        self.discover.return_value = [plain.found]
-        with self.assertRaises(RuntimeError):
-            await self.backend.fetch_status()
-        self.assertNotIn(b"HTTP", plain.seen)
-        self.assertIs(self.backend.get_active_profile(), now)
-
-    async def test_the_identity_is_learned_from_an_old_profile_and_then_held_to(self):
-        pc = await self.pc()
-        saved = self.save(pc.port)
+        kept = self.backend.save_filter({"name": "RPGs"})
+        self.backend.set_stream_settings({"width": 1920, "height": 1080, "fps": 90})
         self.backend.profiles_file.write_text(json.dumps({"active_profile_id": saved.id, "profiles": [
-            {"id": saved.id, "name": "PC", "host": "127.0.0.1", "port": pc.port, "token": "token", "use_ssl": False}]}))
+            {"id": saved.id, "name": "PC", "host": "127.0.0.1", "port": pc.port, "token": "legacy", "use_ssl": False}]}))
         self.backend = PlayniteBackend(self.directory)
-        await self.backend.fetch_status()
-        self.assertEqual(PlayniteBackend(self.directory).get_active_profile().host_id, HOST_ID)
-        pc.host_id = OTHER_ID
-        with self.assertRaisesRegex(RuntimeError, "Another PC answers"):
+        self.assertEqual(self.backend.get_active_profile().id, saved.id)
+        self.assertFalse(self.backend.get_profiles()[0]["secure"])
+        self.assertEqual(json.loads(self.backend.profiles_file.read_text())["profiles"][0]["token"], "")
+        with self.assertRaisesRegex(RuntimeError, "Pair with PC again"):
             await self.backend.fetch_status()
+        self.assertEqual(pc.seen, b"")
+        await self.backend.start_pairing("127.0.0.1", pc.port)
+        result = await self.backend.check_pairing()
+        self.assertEqual(result["profile"]["id"], saved.id)
+        self.assertTrue(result["profile"]["secure"])
+        self.assertNotIn(b"legacy", pc.seen)
+        self.assertEqual(self.backend.get_saved_filters(), [kept])
+        self.assertEqual(self.backend.get_stream_settings()["fps"], 90)
+        reloaded = PlayniteBackend(self.directory).get_active_profile()
+        self.assertEqual((reloaded.token, reloaded.fingerprint, reloaded.deck_id), (TOKEN, pc.fingerprint, pc.deck_id))
+
+    async def test_pairing_retry_after_reload_reuses_the_id_for_only_that_pc(self):
+        pc = await self.pc(CERTIFICATE)
+        await self.backend.start_pairing("127.0.0.1", pc.port)
+        expected = pc.pairing["deck_id"]
+        self.backend = PlayniteBackend(self.directory)
+        await self.backend.start_pairing("127.0.0.1", pc.port)
+        self.assertEqual(pc.pairing["deck_id"], expected)
+        await self.backend.check_pairing()
+        self.assertEqual(self.backend.get_active_profile().deck_id, expected)
+        self.assertNotEqual(self.backend._pairing_deck_id(OTHER_ID), expected)
 
     async def test_a_sleeping_pc_is_searched_for_once_and_can_be_woken(self):
         saved = self.save(await self.closed_port(), host_id=HOST_ID)
         self.backend._remember_wake(saved, [TestWake.TARGET])
-        results = await asyncio.gather(*(self.backend.fetch_status() for _ in range(3)), return_exceptions=True)
+        check = self.backend._check_status
+        attempted = asyncio.Barrier(3)
+
+        async def check_together(profile):
+            try:
+                return await check(profile)
+            except AddressError:
+                # A mocked discovery can finish before another socket reports its failure.
+                await attempted.wait()
+                raise
+
+        with patch.object(self.backend, "_check_status", check_together):
+            results = await asyncio.gather(*(self.backend.fetch_status() for _ in range(3)), return_exceptions=True)
         self.assertTrue(all("Could not reach 127.0.0.1" in str(result) for result in results), results)
         self.assertEqual(self.discover.call_count, 1)
         self.assertTrue(self.backend.can_wake())
         self.assertEqual(self.backend._searches, {})
         with self.assertRaises(RuntimeError):
-            await self.backend.start_pairing("127.0.0.1", saved.port, False)
+            await self.backend.start_pairing("127.0.0.1", saved.port)
         self.assertTrue(self.backend.can_wake())
 
     async def test_a_profile_that_is_deleted_or_changed_during_the_search_stays_so(self):
-        pc = await self.pc()
+        pc = await self.pc(CERTIFICATE)
         for change in (lambda saved: self.backend.delete_profile(saved.id),
                        lambda saved: self.backend._remember(saved.changed(token="new", port=1))):
             saved = self.save(await self.closed_port(), host_id=HOST_ID)
@@ -694,14 +671,15 @@ class TestSecureConnection(unittest.IsolatedAsyncioTestCase):
             self.assertIn((now and (now.token, now.port)), (None, ("new", 1)))
             self.assertEqual(json.loads(self.backend.profiles_file.read_text())["profiles"],
                              [] if now is None else [{"id": saved.id, "name": "PC", "host": "127.0.0.1", "port": 1, "token": "new",
-                                                      "use_ssl": False, "host_id": HOST_ID, "fingerprint": ""}])
+                                                      "use_ssl": True, "host_id": HOST_ID, "fingerprint": pc.fingerprint, "deck_id": DECK_ID}])
 
     async def test_a_stranger_cannot_send_an_endless_answer(self):
-        pc = await self.pc()
+        pc = await self.pc(CERTIFICATE)
         pc.answer = lambda *arguments: (200, {"hostId": HOST_ID, "proof": "x" * 100000})
         with self.assertRaisesRegex(RuntimeError, "unexpected reply"):
-            await self.backend.start_pairing("127.0.0.1", pc.port, False)
-        self.assertIsNone(await self.backend._prove(self.save(pc.port), "127.0.0.1", pc.port, False))
+            await self.backend.start_pairing("127.0.0.1", pc.port)
+        with self.assertRaisesRegex(RuntimeError, "unexpected reply"):
+            await self.backend._identify(self.save(pc.port))
 
 
 class TestDelete(unittest.IsolatedAsyncioTestCase):
@@ -710,7 +688,7 @@ class TestDelete(unittest.IsolatedAsyncioTestCase):
         self.backend = PlayniteBackend(self.directory)
 
     def fill(self, name):
-        profile = self.backend.add_profile(name, "same-host", 1, "t")
+        profile = save_profile(self.backend, name, "same-host", 1, "t")
         self.backend.save_filter({"name": name})
         self.backend.set_game_settings(GAME, {"fps": 30})
         self.backend.set_stream_settings({**DEFAULTS, "screenMode": "leave"})
@@ -743,9 +721,9 @@ class TestDelete(unittest.IsolatedAsyncioTestCase):
 
         async def answer(*arguments, **options):
             self.backend.delete_profile(profile.id)
-            return {"status": "ok", "apiVersion": 4, "hostId": HOST_ID, "wake": [TestWake.TARGET]}
+            return {"status": "ok", "apiVersion": 5, "hostId": HOST_ID, "wake": [TestWake.TARGET]}
 
-        with trusted(self.backend), patch.object(self.backend, "_request", answer), self.assertRaisesRegex(ValueError, "not found"):
+        with patch.object(self.backend, "_request", answer), self.assertRaisesRegex(ValueError, "not found"):
             await self.backend.connect_saved_profile(profile.id)
         self.assertEqual(self.backend.get_profiles(), [])
         self.assertFalse(any(profile.id in file.read_text() for file in Path(self.directory).glob("*.json")))
@@ -801,7 +779,7 @@ size=2
     def test_installed_flatpak_and_shortcut_id(self):
         home = Path(self.enterContext(TemporaryDirectory()))
         backend = PlayniteBackend(self.enterContext(TemporaryDirectory()), user_home=str(home))
-        backend.add_profile("PC", "pc", 19821, "t")
+        save_profile(backend, "PC", "pc", 19821, "t")
         if not Path("/var/lib/flatpak/app/com.moonlight_stream.Moonlight").is_dir():
             self.assertEqual(backend.get_moonlight(), {"installed": False, "paired": None, "path": ""})
         (home / ".local/share/flatpak/app/com.moonlight_stream.Moonlight").mkdir(parents=True)
@@ -814,14 +792,14 @@ size=2
         self.assertEqual(reloaded.get_shortcut(), {
             "appId": 3123456789, "pending": False, "sessionId": "session-1", "executable": "/usr/bin/flatpak"})
         # Another PC's session says nothing about the stream.
-        reloaded.add_profile("Other", "other", 19821, "t")
+        save_profile(reloaded, "Other", "other", 19821, "t")
         self.assertEqual(reloaded.get_shortcut()["sessionId"], "")
 
 
     def test_stream_settings_are_kept_and_checked(self):
         directory = self.enterContext(TemporaryDirectory())
         backend = PlayniteBackend(directory)
-        backend.add_profile("A", "pc", 1, "t")
+        save_profile(backend, "A", "pc", 1, "t")
         self.assertEqual(backend.get_stream_settings(), DEFAULTS)
         backend.set_stream_settings({"width": 1280, "height": 800, "fps": 90, "other": 1})
         for bad in (None, {"width": "1920; reboot", "height": 1080, "fps": 60}, {"width": 1920, "height": 1080, "fps": 0},
@@ -835,7 +813,7 @@ size=2
         self.assertEqual(backend.set_stream_settings(full), full)
         first = backend.active_profile_id
         # The screen mode belongs to one PC.
-        backend.add_profile("B", "other", 1, "t")
+        save_profile(backend, "B", "other", 1, "t")
         self.assertEqual(backend.get_stream_settings(), {**full, "screenMode": "resize"})
         backend.set_active_profile(first)
         self.assertEqual(PlayniteBackend(directory).get_stream_settings(), full)
@@ -916,7 +894,7 @@ size=2
     def test_a_custom_location(self):
         home = Path(self.enterContext(TemporaryDirectory(dir=Path(__file__).parent if os.name == "nt" else None)))
         backend = PlayniteBackend(self.enterContext(TemporaryDirectory()), user_home=str(home))
-        backend.add_profile("PC", "pc", 19821, "t")
+        save_profile(backend, "PC", "pc", 19821, "t")
         file = home / "My Moonlight.AppImage"
         file.write_text("x")
         file.chmod(0o755)
@@ -951,7 +929,7 @@ size=2
     def test_a_stream_is_still_found_after_the_pc_got_another_address(self):
         directory = self.enterContext(TemporaryDirectory())
         backend = PlayniteBackend(directory)
-        profile = backend.add_profile("PC", "192.168.1.5", 19821, "t")
+        profile = save_profile(backend, "PC", "192.168.1.5", 19821, "t")
         backend.get_launch_options("Desktop")
         backend.set_stream_session("session")
         backend._replace(profile, profile.changed(host="192.168.1.9"))
@@ -966,7 +944,7 @@ class TestWake(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = self.enterContext(TemporaryDirectory())
         self.backend = PlayniteBackend(self.directory)
-        self.profile = self.backend.add_profile("A", "pc", 1, "t")
+        self.profile = save_profile(self.backend, "A", "pc", 1, "t")
 
     def test_only_sensible_addresses_on_the_home_network_are_kept(self):
         self.assertEqual(clean_wake_targets([
@@ -990,8 +968,7 @@ class TestWake(unittest.IsolatedAsyncioTestCase):
             await self.backend.wake_pc()
         self.backend.unreachable = True
         self.assertFalse(self.backend.can_wake())
-        with trusted(self.backend), patch.object(
-                self.backend, "_request", AsyncMock(return_value={"status": "ok", "apiVersion": 4, "wake": [self.TARGET]})):
+        with patch.object(self.backend, "_request", AsyncMock(return_value={"status": "ok", "apiVersion": 5, "wake": [self.TARGET]})):
             await self.backend.fetch_status()
         self.assertTrue(self.backend.can_wake())
         self.backend.unreachable = False
@@ -1000,7 +977,7 @@ class TestWake(unittest.IsolatedAsyncioTestCase):
         with patch("backend.src.main.send_wake") as send:
             await reloaded.wake_pc()
         send.assert_called_once_with([self.TARGET])
-        reloaded.add_profile("B", "other", 1, "t")
+        save_profile(reloaded, "B", "other", 1, "t")
         reloaded.unreachable = True
         self.assertFalse(reloaded.can_wake())
 
@@ -1009,7 +986,7 @@ class TestGames(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.directory = self.enterContext(TemporaryDirectory())
         self.backend = PlayniteBackend(self.directory, self.enterContext(TemporaryDirectory()))
-        self.backend.add_profile("A", "secret-pc", 1, "secret-token")
+        save_profile(self.backend, "A", "secret-pc", 1, "secret-token")
 
     async def test_a_game_with_its_own_settings_starts_and_streams_with_them(self):
         own = {"width": 1280, "height": 800, "fps": 90}
@@ -1057,7 +1034,7 @@ class TestGames(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_late_save_goes_to_the_pc_it_was_made_for(self):
         first = self.backend.get_active_profile()
-        second = self.backend.add_profile("B", "b", 1, "t")
+        second = save_profile(self.backend, "B", "b", 1, "t")
         self.backend.set_stream_settings({**DEFAULTS, "screenMode": "leave"}, first.id)
         self.backend.set_game_settings(GAME, {"fps": 30}, first.id)
         self.assertEqual((self.backend.get_stream_settings()["screenMode"], self.backend.get_game_settings(GAME)), ("resize", {}))
@@ -1079,7 +1056,7 @@ class TestGames(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.backend, "_request", AsyncMock(return_value={})) as request:
             await self.backend.start_play(GAME, None, PRESET, chosen_on)
             self.assertEqual(request.await_count, 1)
-            self.backend.add_profile("B", "other-pc", 1, "other-token")
+            save_profile(self.backend, "B", "other-pc", 1, "other-token")
             with self.assertRaisesRegex(RuntimeError, "Another PC"):
                 await self.backend.start_play(GAME, None, PRESET, chosen_on)
             self.assertEqual(request.await_count, 1)
@@ -1119,7 +1096,7 @@ class TestSavedFilters(unittest.TestCase):
     def setUp(self):
         self.directory = self.enterContext(TemporaryDirectory())
         self.backend = PlayniteBackend(self.directory)
-        self.first = self.backend.add_profile("A", "a", 1, "t")
+        self.first = save_profile(self.backend, "A", "a", 1, "t")
 
     def test_saved_per_pc_edited_and_deleted(self):
         saved = self.backend.save_filter({"name": " RPGs ", "presetId": PRESET, "installed": True,
@@ -1129,7 +1106,7 @@ class TestSavedFilters(unittest.TestCase):
         self.backend.save_filter({**saved, "name": "Role playing"})
         reloaded = PlayniteBackend(self.directory)
         self.assertEqual([item["name"] for item in reloaded.get_saved_filters()], ["Role playing"])
-        self.backend.add_profile("B", "b", 1, "t")
+        save_profile(self.backend, "B", "b", 1, "t")
         self.assertEqual(self.backend.get_saved_filters(), [])
         self.backend.set_active_profile(self.first.id)
         self.assertEqual(self.backend.delete_filter(saved["id"]), [])

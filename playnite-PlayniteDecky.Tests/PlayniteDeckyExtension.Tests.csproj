@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net462</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../playnite-PlayniteDecky/PlayniteDeckyExtension.csproj" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net462" Version="[1.0.3]" PrivateAssets="All" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="[17.11.1]" />
+    <PackageReference Include="NUnit" Version="[3.13.3]" />
+    <PackageReference Include="NUnit3TestAdapter" Version="[6.4.0]" />
+    <PackageReference Include="PlayniteSDK" Version="[6.16.0]" />
+  </ItemGroup>
+</Project>

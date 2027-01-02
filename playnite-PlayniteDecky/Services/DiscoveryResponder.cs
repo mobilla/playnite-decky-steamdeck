@@ -22,8 +22,8 @@ namespace PlayniteDeckyExtension.Services
         private UdpClient? _client;
 
         /// <param name="port">What the server runs with, which can differ from the settings while they are being edited.</param>
-        public DiscoveryResponder(int port, bool useSsl, string hostId) => _reply = Encoding.UTF8.GetBytes(
-            JsonConvert.SerializeObject(new { service = "playnite-decky", name = HostInfo.Name, port, useSsl, hostId }));
+        public DiscoveryResponder(int port, string hostId) => _reply = Encoding.UTF8.GetBytes(
+            JsonConvert.SerializeObject(new { service = "playnite-decky", name = HostInfo.Name, port, useSsl = true, hostId }));
 
         public void Start()
         {

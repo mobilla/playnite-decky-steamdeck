@@ -62,14 +62,16 @@ jobs:
           packages=(PlayniteDeckyExtension.pext playnite-decky.zip setup-windows.ps1)
           files=("${packages[@]}" SHA256SUMS.txt)
           check_names() {
-            diff -u <(printf '%s\n' "${files[@]}" | sort) \
-              <(find "$1" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+            local directory=$1
+            shift
+            diff -u <(printf '%s\n' "$@" | sort) \
+              <(find "$directory" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
           }
 
-          check_names release
+          check_names release "${files[@]}" release-notes.md
           (
             cd release
-            for file in "${files[@]}"; do
+            for file in "${files[@]}" release-notes.md; do
               test -f "$file"
               test ! -L "$file"
               test -s "$file"
@@ -96,7 +98,7 @@ jobs:
               published_prerelease=$(gh release view "$RELEASE_TAG" --json isPrerelease --jq .isPrerelease)
               test "$published_prerelease" != "$stable"
               gh release download "$RELEASE_TAG" --dir published --pattern '*'
-              check_names published
+              check_names published "${files[@]}"
               for file in "${files[@]}"; do
                 cmp "release/$file" "published/$file"
               done
@@ -126,10 +128,9 @@ jobs:
         run: |
           options=(--prerelease)
           if [[ "$STABLE" == true ]]; then options=(--latest); fi
-          printf 'See SHA256SUMS.txt for the release file checksums.\n' > release-notes.md
           gh release create "$RELEASE_TAG" \
             release/{PlayniteDeckyExtension.pext,playnite-decky.zip,setup-windows.ps1,SHA256SUMS.txt} \
-            --verify-tag --repo "$GH_REPO" --title "$RELEASE_TAG" --notes-file release-notes.md \
+            --verify-tag --repo "$GH_REPO" --title "$RELEASE_TAG" --notes-file release/release-notes.md \
             "${options[@]}"
 
   manifest:
