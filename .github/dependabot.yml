@@ -11,6 +11,10 @@ updates:
     directory: /decky-PlayniteDecky
     schedule:
       interval: monthly
+    ignore:
+      # @decky/rollup needs TypeScript 5, and the tests use its JavaScript API.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
       decky:
         patterns: ["*"]
