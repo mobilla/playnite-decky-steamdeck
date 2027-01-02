@@ -24,13 +24,8 @@
   },
   "devDependencies": {
     "@decky/rollup": "1.0.2",
-    "@types/react": "19.1.1",
-    "rollup": "4.70.2",
+    "@types/react": "19.3.4",
+    "rollup": "5.2.1",
     "typescript": "5.9.3"
-  },
-  "pnpm": {
-    "overrides": {
-      "@decky/rollup>@rollup/plugin-commonjs": "29.1.2"
-    }
   }
 }
